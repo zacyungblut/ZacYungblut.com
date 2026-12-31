@@ -1,5 +1,5 @@
 import "server-only";
-import { hash, now } from "./config";
+import { hash, mockMode, now } from "./config";
 import { read, write, list } from "./store";
 import {
   defaultSettings,
@@ -69,6 +69,9 @@ export async function emit(
     linkAssociated,
   };
   const created = await write("events", event);
+  // Return new events to the Pixel without queuing server delivery in browser-only mode.
+  if (!mockMode() && process.env.META_FORWARDING_ENABLED !== "true")
+    return created ? event : null;
   const stored = created ? event : (await read("events", event.id))?.data;
   if (!stored) return null;
   const config = await settings();

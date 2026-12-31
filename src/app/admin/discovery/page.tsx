@@ -4,7 +4,12 @@ import dayjs from "dayjs";
 import { isAdminAuthed } from "@/lib/admin-auth";
 import { list, read } from "@/lib/discovery/store";
 import { acquisitionId, settings } from "@/lib/discovery/events";
-import { mockMode, decrypt, siteUrl } from "@/lib/discovery/config";
+import {
+  browserPixelId,
+  mockMode,
+  decrypt,
+  siteUrl,
+} from "@/lib/discovery/config";
 import { report } from "@/lib/discovery/report";
 import { percent, summarize, variantReport } from "@/lib/discovery/analytics";
 import { variants } from "@/lib/discovery/model";
@@ -59,8 +64,10 @@ export default async function DiscoveryAdmin({
   const metaStatus = mockMode()
     ? "Simulated locally"
     : process.env.META_FORWARDING_ENABLED !== "true"
-      ? "Forwarding disabled"
-      : !process.env.META_PIXEL_ID ||
+      ? browserPixelId()
+        ? "Browser Pixel enabled · Conversions API off"
+        : "Forwarding disabled"
+      : !browserPixelId() ||
           !process.env.META_CAPI_ACCESS_TOKEN ||
           !process.env.META_GRAPH_VERSION
         ? "Pixel or Conversions API configuration incomplete"
@@ -886,7 +893,7 @@ export default async function DiscoveryAdmin({
       <details>
         <summary>
           Delivery diagnostics · {allSMS.length} song texts /{" "}
-          {deliveries.length} Meta deliveries
+          {deliveries.length} Meta server deliveries
         </summary>
         <form action={flushQueue}>
           <Button type="submit">Process eligible queued deliveries</Button>

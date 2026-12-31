@@ -51,6 +51,8 @@ Only explicit HTTP 429 rejections retry automatically, at most three attempts. T
 
 ## Configure Meta
 
+For browser-only tracking, set `META_PIXEL_ID` and `META_PIXEL_ENABLED=true` on production. Keep `META_FORWARDING_ENABLED` off until the Conversions API is ready. Browser events respect measurement preferences and the event allowlist. Server-only events such as streaming redirects stay in the database. The delivery queue in admin covers server events only. To turn off all forwarding, disable both flags.
+
 Use one Pixel/dataset for every song and variant. Set the same `META_PIXEL_ID` for browser Pixel and CAPI, `META_CAPI_ACCESS_TOKEN` server-side and an explicitly supported `META_GRAPH_VERSION` (for example the version selected by your integration in Events Manager). Enter `META_TEST_EVENT_CODE` for Events Manager diagnostics. `META_FORWARDING_ENABLED=true` still requires the visitor's separate Meta choice and the admin event allowlist. Remove the test code only after inspecting diagnostics.
 
 No non-purchase value/currency optimization is enabled. Common qualification defaults to ≥20 actual preview seconds plus a configured streaming destination click, once per visitor/song acquisition. Scored mode is optional, deterministic and unvalidated; it still requires a streaming click. Off mode prevents QualifiedFan forwarding. The same optimization event applies across variants. Future value extensions can be added to the explicit payload allowlist after validation.
