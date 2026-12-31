@@ -12,6 +12,8 @@ import {
   questionPresets,
   questionTypes,
   ratingOptions,
+  fanIntentRating,
+  ratingMax,
   variants,
   type Arm,
   type Question,
@@ -76,14 +78,23 @@ export const songSchema = z.object({
     })
     .refine(
       (q) => !isRating(q.type) || q.options.join() === ratingOptions.join(),
-      "Ratings always use the 1–10 scale.",
+      "Ratings always use the 1–5 scale.",
     ),
   feedback: z.enum(feedbackModes).optional(),
   demo: z.boolean().default(false),
 });
 export type Song = z.infer<typeof songSchema>;
+// Older songs can still carry ten options in storage. Keep their custom question wording.
+export function currentSong(song: Song): Song {
+  const { question } = song;
+  return withArtistLinks(
+    isRating(question.type)
+      ? { ...song, question: { ...question, options: ratingOptions } }
+      : song,
+  );
+}
 // Temporary destinations until the owner replaces them in the song editor.
-export function withArtistLinks(song: Song): Song {
+function withArtistLinks(song: Song): Song {
   if (song.slug !== "where-i-want-u" || song.spotify || song.apple) return song;
   return { ...song, spotify: SPOTIFY_URL, apple: APPLE_MUSIC_URL };
 }
@@ -136,7 +147,8 @@ export const settingsSchema = z.object({
     D: armSchema,
   }),
   // A rating at or above this emits the HighRating event.
-  highRating: z.number().int().min(1).max(10),
+  ratingMax: z.literal(ratingMax),
+  highRating: z.number().int().min(1).max(ratingMax),
   qualification: z.object({
     mode: z.enum(["common", "scored", "off"]),
     seconds: z.number().min(5).max(45),
@@ -164,7 +176,8 @@ export const defaultSettings: Settings = {
   name: "The first listen",
   allocation: { A: 25, B: 25, C: 25, D: 25 },
   arms: defaultArms,
-  highRating: 8,
+  ratingMax,
+  highRating: fanIntentRating,
   qualification: {
     mode: "common",
     seconds: 20,
@@ -248,6 +261,7 @@ export type Acquisition = {
   answer?: string;
   questionType?: string;
   rating?: number;
+  ratingMax?: number;
   highRating?: boolean;
   phone: boolean;
   encryptedEmail?: string;
@@ -416,7 +430,7 @@ export function quality(a: Acquisition, q: Settings["qualification"]) {
           "11+ times": 1,
         }[a.answer ?? ""] ?? 0)
       : a.rating
-        ? (a.rating - 1) / 9
+        ? (a.rating - 1) / ((a.ratingMax ?? 10) - 1)
         : 0;
   const score = Math.min(
     100,

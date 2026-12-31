@@ -354,6 +354,15 @@ export function Funnel({
                 key={option}
                 type="button"
                 variant="choice"
+                data-tone={
+                  rating
+                    ? option
+                    : question.type === "yesno"
+                      ? /^yes$/i.test(option)
+                        ? "5"
+                        : "1"
+                      : undefined
+                }
                 aria-pressed={answer === option}
                 disabled={busy}
                 onClick={() => setAnswer(option)}

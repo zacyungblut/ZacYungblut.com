@@ -63,8 +63,8 @@ Use a separate destination for each prompt. Admin → Discovery → Song pages �
 
 | Destination example | After choosing a streaming service | Positive event |
 | --- | --- | --- |
-| `/where-i-want-u?ask=fan` | Rate likelihood of becoming a fan from 1 to 10 | HighRating and FanIntent at 8+ by default |
-| `/where-i-want-u?ask=rate` | Rate the song from 1 to 10 | HighRating and FanIntent at 8+ by default |
+| `/where-i-want-u?ask=fan` | Rate likelihood of becoming a fan from 1 to 5 | HighRating and FanIntent at 4+ by default |
+| `/where-i-want-u?ask=rate` | Rate the song from 1 to 5 | HighRating and FanIntent at 4+ by default |
 | `/where-i-want-u?ask=more` | Yes or Not yet to more music | WantsMoreMusic and FanIntent on Yes |
 | `/where-i-want-u?ask=updates` | Optional release text signup, with a direct skip | PhoneSubmitted, SMSMarketingSubscribed and FanIntent on opt-in |
 | `/where-i-want-u?ask=phone` | Valid phone number required, no texts | PhoneSubmitted |
@@ -81,15 +81,15 @@ Email unlocks store encrypted addresses on the acquisition and are removed with 
 
 ### Rating → HighRating
 
-Set a song's question type to **1–10 song rating**. Visitors can replay the preview on the rating step, and everyone gets the streaming links whatever they score. A rating at or above **High rating threshold** (Admin → Discovery → settings, default 8) emits `HighRating` once per visitor/song through the Pixel and CAPI with the same event ID. The event includes the rating and the threshold in force; written feedback is never sent. Changing the threshold affects only later ratings. `QualifiedFan` stays separate and still ignores ratings in common mode.
+Set a song's question type to **1–5 song rating**. Visitors can replay the preview on the rating step, and everyone gets the streaming links whatever they score. A rating at or above **High rating threshold** (Admin → Discovery → settings, default 4) emits `HighRating` once per visitor/song through the Pixel and CAPI with the same event ID. The event includes the rating and the threshold in force; written feedback is never sent. Changing this threshold affects only future `HighRating` events. `FanIntent` always uses 4 or 5 for both rating prompts. Previously saved songs use the five-point options on load. Historical scores retain their original scale in CSV exports and are converted proportionally for the dashboard average. `QualifiedFan` stays separate and still ignores ratings in common mode.
 
-As with every event, `HighRating` needs the visitor's Meta choice before they rate. A rating given first is stored but is not sent retroactively. To optimize ads for it, create a custom conversion on the `HighRating` event in Events Manager once test events arrive. Use the destination URL and URL parameters shown for each song in the admin; opted-in visits then report by campaign, ad set and ad.
+As with every event, `HighRating` requires Meta measurement to be enabled when the visitor rates. A rating given first is stored but is not sent retroactively. To optimize ads for it, create a custom conversion on the `HighRating` event in Events Manager once test events arrive. Use the destination URL and URL parameters shown for each song in the admin; measured visits then report by campaign, ad set and ad.
 
 The Pixel loads only on public song pages: never for internal QA, never on personal `/t/` links, and with automatic button/page capture turned off. CAPI sends the browser user agent, which Meta requires for website events. It is stored only while the Meta choice is on.
 
 ## Experiments and reporting
 
-Each variant's question (song's own, 1–10 rating, expected listens, wants more music, open to being a fan, none) and contact step (required or optional song text, phone, optional release signup, email or off) are set in the admin. The defaults below match the original brief. A visitor keeps the setup they were first assigned. Written feedback is optional, required or off per song. Email and phone capture work independently of text delivery. One-time song texts are off for new songs and also need `SMS_SENDING_ENABLED`.
+Each variant's question (song's own, 1–5 rating, expected listens, wants more music, open to being a fan, none) and contact step (required or optional song text, phone, optional release signup, email or off) are set in the admin. The defaults below match the original brief. A visitor keeps the setup they were first assigned. Written feedback is optional, required or off per song. Email and phone capture work independently of text delivery. One-time song texts are off for new songs and also need `SMS_SENDING_ENABLED`.
 
 Default B: required song question, optional phone. Active experiment defaults to 25% each A/B/C/D. Saving settings creates a version; previous visitor/song assignments persist. The owner can force an internal QA variant through a server action. Public prompts leave the underlying assignment intact. Internal traffic never forwards to Meta and is excluded from reports by default.
 

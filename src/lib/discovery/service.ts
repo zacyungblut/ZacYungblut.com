@@ -9,12 +9,14 @@ import {
   isRating,
   type Ask,
   updatesConsent,
+  fanIntentRating,
+  ratingMax,
   updatesDisclosure,
 } from "./public";
 import { settings, emit, qualify, acquisitionId } from "./events";
 import {
   assignVariant,
-  withArtistLinks,
+  currentSong,
   consentText,
   consentVersion,
   disclosure,
@@ -31,11 +33,11 @@ export async function findSong(slug: string) {
   const song = (await list("songs", { slug, active: true }, 2)).find(
     (s) => s.status !== "draft",
   );
-  return song ? withArtistLinks(song) : null;
+  return song ? currentSong(song) : null;
 }
 export async function getSong(id: string) {
   const song = (await read("songs", id))?.data;
-  return song ? withArtistLinks(song) : null;
+  return song ? currentSong(song) : null;
 }
 const attributionKeys = [
   "fbclid",
@@ -330,6 +332,7 @@ export async function feedback(
     questionType: question.type,
     answers: { ...v.answers, [question.type]: answer },
     rating,
+    ratingMax: rating ? ratingMax : undefined,
     highRating: v.highRating || high,
     more: question.type === "yesno" && /^yes$/i.test(answer),
   }));
@@ -340,13 +343,16 @@ export async function feedback(
   const events = await Promise.all([
     emit(session, updated, "ListeningIntentSubmitted", { ...signal, answer }),
     updated.more ? emit(session, updated, "WantsMoreMusic", signal) : null,
-    high || updated.more || positiveFan
+    (rating !== undefined && rating >= fanIntentRating) ||
+    updated.more ||
+    positiveFan
       ? emit(session, updated, "FanIntent", signal)
       : null,
     high
       ? emit(session, updated, "HighRating", {
           ...signal,
           rating,
+          rating_max: ratingMax,
           rating_threshold: threshold,
         })
       : null,

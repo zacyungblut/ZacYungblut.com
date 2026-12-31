@@ -100,8 +100,8 @@ export default async function DiscoveryAdmin({
       data.acquisitions
         .filter((a) => a.answer)
         .map((a) => [
-          `${a.questionType}:${a.answer}`,
-          { type: a.questionType, answer: a.answer! },
+          `${a.questionType}:${a.answer}:${a.ratingMax}`,
+          { type: a.questionType, answer: a.answer!, scale: a.ratingMax },
         ]),
     ).values(),
   ];
@@ -238,7 +238,7 @@ export default async function DiscoveryAdmin({
           [
             "High ratings",
             totals.highRatings,
-            `${totals.highRatingRate} of ${totals.rated} ratings · average ${totals.averageRating}`,
+            `${totals.highRatingRate} of ${totals.rated} ratings · average ${totals.averageRating} / 5`,
           ],
           [
             "Cost / high rating",
@@ -518,16 +518,23 @@ export default async function DiscoveryAdmin({
             </tr>
           </thead>
           <tbody>
-            {cohorts.map(({ type, answer }) => {
+            {cohorts.map(({ type, answer, scale }) => {
               const a = data.acquisitions.filter(
-                (a) => a.answer === answer && a.questionType === type,
+                (a) =>
+                  a.answer === answer &&
+                  a.questionType === type &&
+                  a.ratingMax === scale,
               );
               const ids = new Set(a.map((a) => a.sessionId));
               return (
-                <tr key={`${type}:${answer}`}>
+                <tr key={`${type}:${answer}:${scale}`}>
                   <td>
-                    {questionLabels[type as keyof typeof questionLabels]} ·{" "}
-                    {answer}
+                    {!scale && (type === "rating" || type === "likelihood")
+                      ? `Legacy ${type} (out of 10)`
+                      : questionLabels[
+                          type as keyof typeof questionLabels
+                        ]}{" "}
+                    · {answer}
                   </td>
                   <td>{a.length}</td>
                   <td>
@@ -703,12 +710,12 @@ export default async function DiscoveryAdmin({
             consent for future texts. Existing visitors keep their assigned
             steps.
           </p>
-          <Field label="High rating threshold · sends HighRating to Meta at or above this score (1–10)">
+          <Field label="High rating threshold · sends HighRating to Meta at or above this score (1–5)">
             <input
               name="highRating"
               type="number"
               min="1"
-              max="10"
+              max={config.ratingMax}
               step="1"
               defaultValue={config.highRating}
               required
@@ -757,7 +764,7 @@ export default async function DiscoveryAdmin({
             )}
           </div>
           <p className="quiet">
-            Optimize for FanIntent to count one high score, positive fan
+            Optimize for FanIntent to count one score of 4 or 5, positive fan
             response or explicit release signup per visitor and song. A required
             contact alone doesn’t qualify. For individual results use
             HighRating, WantsMoreMusic, PhoneSubmitted or EmailSubmitted.

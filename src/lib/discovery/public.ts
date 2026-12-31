@@ -14,13 +14,15 @@ export type Question = {
   options: string[];
 };
 export const questionLabels: Record<QuestionType, string> = {
-  rating: "1–10 song rating",
-  likelihood: "1–10 fan likelihood",
+  rating: "1–5 song rating",
+  likelihood: "1–5 fan likelihood",
   predicted: "Expected listens",
   yesno: "Wants more music",
   fan: "Open to being a fan",
 };
-export const ratingOptions = Array.from({ length: 10 }, (_, i) =>
+export const ratingMax = 5;
+export const fanIntentRating = 4;
+export const ratingOptions = Array.from({ length: ratingMax }, (_, i) =>
   String(i + 1),
 );
 export const questionPresets: Record<QuestionType, Question> = {
@@ -86,8 +88,8 @@ export const defaultArms: Record<Variant, Arm> = {
 };
 // Public ad links can select a prompt, never an internal QA variant or a destination.
 export const prompts = {
-  rate: { label: "Rate the song (1–10)", question: "rating", phone: "off" },
-  fan: { label: "Fan likelihood (1–10)", question: "likelihood", phone: "off" },
+  rate: { label: "Rate the song (1–5)", question: "rating", phone: "off" },
+  fan: { label: "Fan likelihood (1–5)", question: "likelihood", phone: "off" },
   more: { label: "More music? Yes / Not yet", question: "yesno", phone: "off" },
   phone: {
     label: "Phone number to unlock",

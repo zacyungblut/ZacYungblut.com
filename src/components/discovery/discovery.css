@@ -535,15 +535,32 @@
 .answer-grid {
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
 }
+/* The words and numbers carry meaning even without color. */
+.song-gate [data-tone="1"] {
+  --choice: #ff7575;
+}
+.song-gate [data-tone="2"] {
+  --choice: #ffa26c;
+}
+.song-gate [data-tone="3"] {
+  --choice: #e8cb86;
+}
+.song-gate [data-tone="4"] {
+  --choice: #a5d978;
+}
+.song-gate [data-tone="5"] {
+  --choice: #62dc96;
+}
 .song-gate .d-button-choice {
   padding: 8px;
-  background: #ffffff12;
-  border: 1px solid var(--d-line);
+  background: color-mix(in srgb, var(--choice, white) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--choice, white) 38%, transparent);
   border-radius: 10px;
 }
 .song-gate .d-button-choice[aria-pressed="true"] {
   color: #151515;
-  background: white;
+  background: var(--choice, white);
+  border-color: white;
 }
 .rating-scale {
   display: flex;
@@ -617,7 +634,7 @@
     color: white;
   }
   .song-gate .d-button-choice[aria-pressed="false"]:hover {
-    background: #ffffff24;
+    background: color-mix(in srgb, var(--choice, white) 25%, transparent);
   }
   .discovery-shell .d-button-primary:enabled:hover {
     background: #eee;

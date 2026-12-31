@@ -19,6 +19,7 @@ export async function GET(request: Request) {
         question_type: a.questionType,
         answer: a.answer,
         rating: a.rating,
+        rating_max: a.rating ? (a.ratingMax ?? 10) : undefined,
         high_rating: a.highRating ?? false,
         email_submitted: !!a.encryptedEmail,
         phone_submitted: a.phone,
