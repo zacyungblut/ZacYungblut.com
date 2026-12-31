@@ -1,16 +1,19 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import dayjs from "dayjs";
 import { isAdminAuthed } from "@/lib/admin-auth";
 import { list, read } from "@/lib/discovery/store";
-import { settings } from "@/lib/discovery/events";
+import { acquisitionId, settings } from "@/lib/discovery/events";
 import { mockMode, decrypt, siteUrl } from "@/lib/discovery/config";
 import { report } from "@/lib/discovery/report";
 import { percent, summarize, variantReport } from "@/lib/discovery/analytics";
 import { variants } from "@/lib/discovery/model";
 import {
   armQuestions,
-  phoneSteps,
+  contactLabels,
+  contactStep,
   questionLabels,
+  prompts,
   type Arm,
 } from "@/lib/discovery/public";
 import { SongEditor } from "@/components/discovery/SongEditor";
@@ -53,12 +56,31 @@ export default async function DiscoveryAdmin({
       list("sms"),
     ],
   );
+  const metaStatus = mockMode()
+    ? "Simulated locally"
+    : process.env.META_FORWARDING_ENABLED !== "true"
+      ? "Forwarding disabled"
+      : !process.env.META_PIXEL_ID ||
+          !process.env.META_CAPI_ACCESS_TOKEN ||
+          !process.env.META_GRAPH_VERSION
+        ? "Pixel or Conversions API configuration incomplete"
+        : process.env.META_TEST_EVENT_CODE
+          ? "Test event code configured"
+          : "Live forwarding enabled";
   const totals = summarize(data.acquisitions, data.events, data.sms);
-  const comparison = variantReport(data.acquisitions, data.events, data.sms);
+  // Prompt links bypass randomization, so keep them out of the A/B comparison.
+  const experiment = data.acquisitions.filter((a) => !a.entryAsk);
+  const comparison = variantReport(experiment, data.events, data.sms);
+  const intentEvents = new Set(
+    data.events
+      .filter((e) => e.name === "FanIntent")
+      .map((e) => acquisitionId(e.sessionId, e.songId)),
+  );
   const currencies = [...new Set(data.spend.map((s) => s.currency))];
   const spendScopeMatches = ![
     "song",
     "variant",
+    "ask",
     "adset",
     "ad",
     "creative",
@@ -96,7 +118,7 @@ export default async function DiscoveryAdmin({
           <p className="eyebrow">ZAC YUNGBLUT / FIELD NOTES</p>
           <h1>The people behind the plays.</h1>
         </div>
-        <a href="/admin">Catalog & sign out ↗</a>
+        <Link href="/admin">Catalog & sign out ↗</Link>
       </header>
       {params.error && (
         <p role="alert" className="form-error">
@@ -110,6 +132,14 @@ export default async function DiscoveryAdmin({
           : "Live integration mode · Provider forwarding follows the server enable flags and each visitor's consent."}{" "}
         Analytics include only visitors who opted in. Internal QA is excluded
         unless selected.
+      </Note>
+      <Note>
+        Meta · {metaStatus} ·{" "}
+        {config.forwardEvents.includes("FanIntent")
+          ? "FanIntent is on the event allowlist."
+          : "FanIntent is off. Add it to the Meta event allowlist below to optimize for interested listeners."}{" "}
+        Use FanIntent for your website custom conversion in Ads Manager. Only
+        consenting visitors qualify for forwarding.
       </Note>
       <p className="quiet">
         Date filters select acquisition cohorts; subsequent engagement is
@@ -139,6 +169,17 @@ export default async function DiscoveryAdmin({
             {songs.map((s) => (
               <option value={s.id} key={s.id}>
                 {s.title}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="First link prompt">
+          <select name="ask" defaultValue={params.ask ?? ""}>
+            <option value="">All links</option>
+            <option value="default">Default experiment</option>
+            {Object.entries(prompts).map(([key, prompt]) => (
+              <option key={key} value={key}>
+                {prompt.label}
               </option>
             ))}
           </select>
@@ -204,6 +245,17 @@ export default async function DiscoveryAdmin({
             cost(totals.highRatings),
             "Entered spend / high raters",
           ],
+          [
+            "Fan intent",
+            totals.fanIntent,
+            "One qualifying response per visitor/song",
+          ],
+          [
+            "Cost / fan intent",
+            cost(totals.fanIntent),
+            "Entered spend / interested listeners",
+          ],
+          ["Email submissions", totals.emails, "Email unlocks"],
           [
             "Phone submissions",
             totals.phones,
@@ -273,11 +325,50 @@ export default async function DiscoveryAdmin({
           </div>
         ))}
       </div>
-      <h2>Four ways into a song.</h2>
+      <h2>First link prompt</h2>
       <p className="quiet">
-        Acquisition denominators are unique visitor/song pairs. Missing answers
-        are never treated as zero. Compare each experiment version
-        independently. Current qualification: {config.qualification.mode} /{" "}
+        Each browser and song counts once, grouped by the first link opened.
+        Later conversions stay in that group.
+      </p>
+      <div className="admin-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Prompt</th>
+              <th>Visitors / songs</th>
+              <th>Fan intent</th>
+              <th>Fan intent rate</th>
+              <th>Opened a service</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries({
+              default: { label: "Default experiment" },
+              ...prompts,
+            }).map(([key, prompt]) => {
+              const cohort = data.acquisitions.filter(
+                (a) => (a.entryAsk ?? "default") === key,
+              );
+              if (!cohort.length) return null;
+              const fans = cohort.filter((a) => intentEvents.has(a.id)).length;
+              return (
+                <tr key={key}>
+                  <td>{prompt.label}</td>
+                  <td>{cohort.length}</td>
+                  <td>{fans}</td>
+                  <td>{percent(fans, cohort.length)}</td>
+                  <td>{cohort.filter((a) => a.clicked).length}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <h2>Default experiment</h2>
+      <p className="quiet">
+        Links with a prompt override are excluded. Missing answers are never
+        treated as zero. Compare each experiment version independently. Current
+        qualification: {config.qualification.mode} /{" "}
         {config.qualification.seconds}s. Scoring weights are hypotheses to
         calibrate. Variant labels show the current setup; filter by experiment
         version when comparing older results.
@@ -289,6 +380,7 @@ export default async function DiscoveryAdmin({
               {[
                 "Variant",
                 "Visitors / songs",
+                "Fan intent / visitors",
                 "Intent answers (counts)",
                 "High ratings / rated",
                 "Preview ≥20s",
@@ -309,25 +401,26 @@ export default async function DiscoveryAdmin({
             {comparison.map((r) => (
               <tr key={r.variant}>
                 <td>
-                  {r.variant} ·{" "}
-                  {questionName(config.arms[r.variant].question)}, phone{" "}
-                  {config.arms[r.variant].phone}
+                  {r.variant} · {questionName(config.arms[r.variant].question)}{" "}
+                  · {contactLabels[contactStep(config.arms[r.variant])]}
                 </td>
                 <td>{r.n}</td>
                 <td>
+                  {r.fanIntent} / {r.n} · {percent(r.fanIntent, r.n)}
+                </td>
+                <td>
                   {[
-
-                        ...new Set(
-                          data.acquisitions
-                            .filter((a) => a.variant === r.variant && a.answer)
-                            .map((a) => a.answer!),
-                        ),
-                      ]
-                        .map(
-                          (answer) =>
-                            `${answer}: ${data.acquisitions.filter((a) => a.variant === r.variant && a.answer === answer).length}`,
-                        )
-                        .join(" · ") || "No responses"}
+                    ...new Set(
+                      experiment
+                        .filter((a) => a.variant === r.variant && a.answer)
+                        .map((a) => a.answer!),
+                    ),
+                  ]
+                    .map(
+                      (answer) =>
+                        `${answer}: ${experiment.filter((a) => a.variant === r.variant && a.answer === answer).length}`,
+                    )
+                    .join(" · ") || "No responses"}
                 </td>
                 <td>
                   {r.rated
@@ -377,7 +470,7 @@ export default async function DiscoveryAdmin({
       </Note>
       <h2>Original variant → another release.</h2>
       <p className="quiet">
-        ReturningFan events grouped by the visitor or contact's earliest
+        ReturningFan events grouped by the visitor or contact’s earliest
         recorded acquisition variant. Filters select the current release cohort;
         these counts do not establish downstream streams.
       </p>
@@ -589,19 +682,26 @@ export default async function DiscoveryAdmin({
                   ))}
                 </select>
               </Field>
-              <Field label={`Variant ${v} · phone step`}>
-                <select name={`phone_${v}`} defaultValue={config.arms[v].phone}>
-                  {phoneSteps.map((p) => (
-                    <option key={p}>{p}</option>
+              <Field label={`Variant ${v} · contact step`}>
+                <select
+                  name={`contact_${v}`}
+                  defaultValue={contactStep(config.arms[v])}
+                >
+                  {Object.entries(contactLabels).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
                   ))}
                 </select>
               </Field>
             </div>
           ))}
           <p className="quiet">
-            With text delivery unavailable, phone steps are skipped, so compare
-            variants by their question. Every save creates a version. Existing visitor/song assignments
-            remain stable.
+            After a listener picks a service, they answer the question and then
+            see the contact step. Choose No question for a contact step alone.
+            Song texts require SMS delivery. Release signups only collect
+            consent for future texts. Existing visitors keep their assigned
+            steps.
           </p>
           <Field label="High rating threshold · sends HighRating to Meta at or above this score (1–10)">
             <input
@@ -656,6 +756,14 @@ export default async function DiscoveryAdmin({
               ),
             )}
           </div>
+          <p className="quiet">
+            Optimize for FanIntent to count one high score, positive fan
+            response or explicit release signup per visitor and song. A required
+            contact alone doesn’t qualify. For individual results use
+            HighRating, WantsMoreMusic, PhoneSubmitted or EmailSubmitted.
+            SMSMarketingSubscribed counts explicit release signups. Forwarding
+            requires Meta consent.
+          </p>
           <Field label="Meta event allowlist · comma separated">
             <input
               name="events"
@@ -688,6 +796,22 @@ export default async function DiscoveryAdmin({
             <Field label="Ad destination · Website URL in Ads Manager">
               <input readOnly value={`${siteUrl()}/${song.slug}`} />
             </Field>
+            <details>
+              <summary>Ad links by prompt</summary>
+              <p className="quiet">
+                Use one of these as the ad destination. Each link replaces the
+                default experiment steps. Keep the tracking parameters below in
+                Ads Manager.
+              </p>
+              {Object.entries(prompts).map(([key, prompt]) => (
+                <Field key={key} label={prompt.label}>
+                  <input
+                    readOnly
+                    value={`${siteUrl()}/${song.slug}?ask=${key}`}
+                  />
+                </Field>
+              ))}
+            </details>
             <Field label="Ad tracking · URL parameters in Ads Manager">
               <input readOnly value={adParameters} />
             </Field>

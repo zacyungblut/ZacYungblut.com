@@ -57,9 +57,31 @@ No non-purchase value/currency optimization is enabled. Common qualification def
 
 Meta delivery retries retain the original ID, timestamp and event name, with a six-day cutoff and a four-attempt cap. Freeform feedback, raw phone data, URL tokens, and arbitrary event parameters are excluded. [Meta's deduplication reference](https://developers.facebook.com/docs/marketing-api/conversions-api/deduplicate-pixel-and-server-events) and [Twilio webhook validation](https://www.twilio.com/docs/usage/webhooks/webhooks-security) document the provider contracts used here.
 
+### Ad links and FanIntent
+
+Use a separate destination for each prompt. Admin → Discovery → Song pages → Ad links by prompt lists the full URLs. Keep the campaign, ad set and ad parameters in the Ads Manager URL parameters field. When adding parameters by hand, append them with `&`. Until the song editor has a service URL for `where-i-want-u`, its two buttons open Zac’s artist pages.
+
+| Destination example | After choosing a streaming service | Positive event |
+| --- | --- | --- |
+| `/where-i-want-u?ask=fan` | Rate likelihood of becoming a fan from 1 to 10 | HighRating and FanIntent at 8+ by default |
+| `/where-i-want-u?ask=rate` | Rate the song from 1 to 10 | HighRating and FanIntent at 8+ by default |
+| `/where-i-want-u?ask=more` | Yes or Not yet to more music | WantsMoreMusic and FanIntent on Yes |
+| `/where-i-want-u?ask=updates` | Optional release text signup, with a direct skip | PhoneSubmitted, SMSMarketingSubscribed and FanIntent on opt-in |
+| `/where-i-want-u?ask=phone` | Valid phone number required, no texts | PhoneSubmitted |
+| `/where-i-want-u?ask=email` | Email address required, no mailing list | EmailSubmitted |
+| `/where-i-want-u?ask=none` | Direct handoff | StreamingLinkClicked only for the handoff |
+
+Each public preset overrides the default steps for that link. Unrecognized or missing values use the normal assignment. These are public marketing flows, so someone can choose the direct URL. The server validates answers and contact steps against the requested scenario. The streaming URL stays server-side until the redirect. The browser remembers completed steps by question type for that song. A personal text link goes directly to the services.
+
+Use **FanIntent** as the website custom conversion for explicit interest. Confirm the event in Meta Test Events with a consenting non-admin browser before selecting that conversion for ad delivery. It fires once per browser and song across all prompts. High ratings, a positive response about becoming a fan or hearing more music, and explicit release opt-ins qualify. Entering contact details just to unlock a link does not. Keep PhoneSubmitted and EmailSubmitted as separate optimization options. The admin event allowlist still controls delivery. Existing customized lists may require adding FanIntent. SMSMarketingSubscribed is available separately by adding it to the list.
+
+The dashboard groups acquisitions by their first prompt and excludes those overrides from the default experiment comparison. Conversion payloads carry the prompt used at submission in `ask`. Campaign attribution in the acquisition report follows the original acquisition. A public prompt cannot force QA, change the threshold, enable tracking, or pick a redirect URL.
+
+Email unlocks store encrypted addresses on the acquisition and are removed with browser history. Phone unlocks use encrypted contacts. Neither grants marketing permission. Release-only signups record separate consent for future announcements without sending a song text. No automatic release broadcasts are implemented.
+
 ### Rating → HighRating
 
-Set a song's question type to **1–10 rating**. Visitors can replay the preview on the rating step, and everyone gets the streaming links whatever they score. A rating at or above **High rating threshold** (Admin → Discovery → settings, default 8) emits `HighRating` once per visitor/song through the Pixel and CAPI with the same event ID. The event includes the rating and the threshold in force; written feedback is never sent. Changing the threshold affects only later ratings. `QualifiedFan` stays separate and still ignores ratings in common mode.
+Set a song's question type to **1–10 song rating**. Visitors can replay the preview on the rating step, and everyone gets the streaming links whatever they score. A rating at or above **High rating threshold** (Admin → Discovery → settings, default 8) emits `HighRating` once per visitor/song through the Pixel and CAPI with the same event ID. The event includes the rating and the threshold in force; written feedback is never sent. Changing the threshold affects only later ratings. `QualifiedFan` stays separate and still ignores ratings in common mode.
 
 As with every event, `HighRating` needs the visitor's Meta choice before they rate. A rating given first is stored but is not sent retroactively. To optimize ads for it, create a custom conversion on the `HighRating` event in Events Manager once test events arrive. Use the destination URL and URL parameters shown for each song in the admin; opted-in visits then report by campaign, ad set and ad.
 
@@ -67,9 +89,9 @@ The Pixel loads only on public song pages: never for internal QA, never on perso
 
 ## Experiments and reporting
 
-Each variant's question (song's own, 1–10 rating, expected listens, wants more music, open to being a fan, none) and phone step (required, optional, off) are set in the admin. The defaults below match the original brief. A visitor keeps the setup they were first assigned. Written feedback is optional, required or off per song. There is no email step, and nothing here sends messages: text delivery is off for new songs and also needs `SMS_SENDING_ENABLED`.
+Each variant's question (song's own, 1–10 rating, expected listens, wants more music, open to being a fan, none) and contact step (required or optional song text, phone, optional release signup, email or off) are set in the admin. The defaults below match the original brief. A visitor keeps the setup they were first assigned. Written feedback is optional, required or off per song. Email and phone capture work independently of text delivery. One-time song texts are off for new songs and also need `SMS_SENDING_ENABLED`.
 
-Default B: required song question, optional phone. Active experiment defaults to 25% each A/B/C/D. Saving settings creates a version; previous visitor/song assignments persist. The owner can force an internal QA variant through a server action. A public URL parameter cannot force assignments. Internal traffic never forwards to Meta and is excluded from reports by default.
+Default B: required song question, optional phone. Active experiment defaults to 25% each A/B/C/D. Saving settings creates a version; previous visitor/song assignments persist. The owner can force an internal QA variant through a server action. Public prompts leave the underlying assignment intact. Internal traffic never forwards to Meta and is excluded from reports by default.
 
 Phone and explicit marketing subscription metrics are distinct. Phone form conversion has its own exposure denominator. Streaming buttons mean website clicks, never verified streams. Answer cohorts, preview-completion cohorts, creative intent, returning release engagement, campaign/date/variant/platform filters and CSV export are available. Per-variant spend is visibly estimated by traffic share. Mixed currencies are not combined. Do not interpret allocated spend as Meta's separately invoiced variant spend.
 

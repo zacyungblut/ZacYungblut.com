@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
 import type { Song } from "@/lib/discovery/model";
-import { demoSong } from "@/lib/discovery/model";
+import { demoSong, withArtistLinks } from "@/lib/discovery/model";
 import {
   feedbackModes,
+  isRating,
   questionLabels,
   questionPresets,
   questionTypes,
@@ -20,18 +21,23 @@ export function SongEditor({
   revision?: number;
 }) {
   const [value, setValue] = useState<Song>(
-    song ?? {
-      ...demoSong,
-      id: crypto.randomUUID(),
-      slug: "",
-      title: "",
-      artwork: "",
-      preview: "",
-      demo: false,
-      active: false,
-      sms: false,
-      status: "draft",
-    },
+    song
+      ? withArtistLinks(song)
+      : {
+          ...demoSong,
+          id: crypto.randomUUID(),
+          slug: "",
+          title: "",
+          artwork: "",
+          preview: "",
+          demo: false,
+          active: false,
+          sms: false,
+          feedback: "off",
+          headline: "",
+          copy: "",
+          status: "draft",
+        },
   );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,8 +89,7 @@ export function SongEditor({
             ["slug", "URL slug"],
             ["artist", "Artist"],
             ["releaseDate", "Release date"],
-            ["headline", "Headline"],
-            ["copy", "Supporting copy"],
+            ["copy", "Search and sharing description"],
             ["artwork", "Artwork URL"],
             ["preview", "Authorized preview audio URL"],
             ["spotify", "Real Spotify URL"],
@@ -128,7 +133,7 @@ export function SongEditor({
         [
           ["active", "Publish song page"],
           ["experiment", "Include in active experiment"],
-          ["sms", "Enable song text delivery"],
+          ["sms", "Enable SMS options for this song"],
           ["demo", "Development placeholder (must be off for live songs)"],
         ] as const
       ).map(([key, label]) => (
@@ -145,10 +150,7 @@ export function SongEditor({
         <select
           value={value.question.type}
           onChange={(e) => {
-            change(
-              "question",
-              questionPresets[e.target.value as QuestionType],
-            );
+            change("question", questionPresets[e.target.value as QuestionType]);
           }}
         >
           {questionTypes.map((type) => (
@@ -166,19 +168,19 @@ export function SongEditor({
           }
         />
       </Field>
-      {value.question.type !== "rating" && (
-      <Field label="Answer options · one per line">
-        <textarea
-          rows={5}
-          value={value.question.options.join("\n")}
-          onChange={(e) =>
-            change("question", {
-              ...value.question,
-              options: e.target.value.split("\n"),
-            })
-          }
-        />
-      </Field>
+      {!isRating(value.question.type) && (
+        <Field label="Answer options · one per line">
+          <textarea
+            rows={5}
+            value={value.question.options.join("\n")}
+            onChange={(e) =>
+              change("question", {
+                ...value.question,
+                options: e.target.value.split("\n"),
+              })
+            }
+          />
+        </Field>
       )}
       <Field label="Written feedback">
         <select
