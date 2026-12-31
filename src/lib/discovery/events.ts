@@ -143,6 +143,9 @@ export function safeMetaData(e: Event) {
     "streaming_click",
   ];
   return {
+    // Match the exact Events Manager rule on both Pixel and Conversions API.
+    // Only a server-qualified FanIntent can set this parameter.
+    ...(e.name === "FanIntent" ? { fan_signal: "FanIntent" } : {}),
     song_id: e.songId,
     experiment_variant: e.variant,
     experiment_version: e.experimentVersion,
