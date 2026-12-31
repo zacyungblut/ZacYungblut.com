@@ -24,7 +24,7 @@ export function MiniPlayer() {
   return (
     <Link
       href={`/song/${slug}`}
-      className="fixed inset-x-0 bottom-0 z-20 block border-t border-white/10 bg-[#191C15]/95 backdrop-blur"
+      className="site-mini-player fixed inset-x-0 bottom-0 z-20 block border-t border-white/10 bg-[#191C15]/95 backdrop-blur"
     >
       <div className="h-1 w-full bg-white/10">
         <div className="h-full bg-[#FF9100]" style={{ width: `${progress * 100}%` }} />
