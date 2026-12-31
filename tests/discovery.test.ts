@@ -596,13 +596,13 @@ async function useSettings(change: Partial<typeof defaultSettings>) {
   );
 }
 test("HighRating follows the configurable threshold, reaches Meta once and never blocks low raters", async () => {
-  await useSettings({ highRating: 7 });
+  await useSettings({ highRating: 3 });
   try {
     const low = await ratingFixture();
-    await feedback(low.session, low.acquisition, low.song, "6", "");
+    await feedback(low.session, low.acquisition, low.song, "2", "");
     assert.equal((await highRatings(low.session.id)).length, 0);
     const after = await context(low.session.id, low.song.id);
-    assert.equal(after.acquisition.rating, 6);
+    assert.equal(after.acquisition.rating, 2);
     assert.equal(
       (
         await streamingClick(
@@ -615,8 +615,8 @@ test("HighRating follows the configurable threshold, reaches Meta once and never
       low.song.spotify,
     );
     const high = await ratingFixture();
-    await feedback(high.session, high.acquisition, high.song, "7", "secret");
-    await feedback(high.session, high.acquisition, high.song, "10", "secret");
+    await feedback(high.session, high.acquisition, high.song, "3", "secret");
+    await feedback(high.session, high.acquisition, high.song, "5", "secret");
     const events = await highRatings(high.session.id);
     assert.equal(events.length, 1);
     await flushProviders();
@@ -628,11 +628,11 @@ test("HighRating follows the configurable threshold, reaches Meta once and never
       }
     ).data[0];
     assert.equal(sent.event_name, "HighRating");
-    assert.equal(sent.custom_data.rating, 7);
-    assert.equal(sent.custom_data.rating_threshold, 7);
+    assert.equal(sent.custom_data.rating, 3);
+    assert.equal(sent.custom_data.rating_threshold, 3);
     assert(!JSON.stringify(sent).includes("secret"));
     await assert.rejects(
-      feedback(high.session, high.acquisition, high.song, "11", ""),
+      feedback(high.session, high.acquisition, high.song, "6", ""),
     );
   } finally {
     await useSettings({});
@@ -646,7 +646,7 @@ test("HighRating stays out of Meta without the visitor's Meta choice", async () 
     params: {},
   });
   const ctx = await context(c.session.id, c.song.id);
-  await feedback(ctx.session, ctx.acquisition, ctx.song, "10", "");
+  await feedback(ctx.session, ctx.acquisition, ctx.song, "5", "");
   const [event] = await highRatings(c.session.id);
   assert(event);
   assert.equal(await read("deliveries", event.id), null);
@@ -662,7 +662,7 @@ test("Meta server events carry the user agent only while the Meta choice is on",
     });
   await choose(true);
   const ctx = await context(c.session.id, c.song.id);
-  await feedback(ctx.session, ctx.acquisition, ctx.song, "9", "");
+  await feedback(ctx.session, ctx.acquisition, ctx.song, "5", "");
   await flushProviders();
   const [event] = await highRatings(c.session.id);
   assert(
@@ -675,12 +675,12 @@ test("Meta server events carry the user agent only while the Meta choice is on",
 test("required feedback needs a word; other modes do not", async () => {
   const c = await ratingFixture("required");
   await assert.rejects(
-    feedback(c.session, c.acquisition, c.song, "9", "  "),
+    feedback(c.session, c.acquisition, c.song, "5", "  "),
     /word/,
   );
-  await feedback(c.session, c.acquisition, c.song, "9", "warm");
+  await feedback(c.session, c.acquisition, c.song, "5", "warm");
   const off = await ratingFixture("off");
-  await feedback(off.session, off.acquisition, off.song, "9", "");
+  await feedback(off.session, off.acquisition, off.song, "5", "");
 });
 test("variant setup is configurable and frozen for visitors already assigned", async () => {
   await useSettings({
@@ -713,12 +713,12 @@ test("older saved settings gain rating defaults; invalid thresholds and scales a
   delete old.highRating;
   await write("settings", old as typeof defaultSettings, row?.revision ?? 0);
   const upgraded = await settings();
-  assert.equal(upgraded.highRating, 8);
+  assert.equal(upgraded.highRating, 4);
   assert.deepEqual(upgraded.forwardEvents, ["PageView", "HighRating"]);
   await useSettings({ forwardEvents: ["PageView"] });
   assert.deepEqual((await settings()).forwardEvents, ["PageView"]);
   await useSettings({});
-  for (const highRating of [0, 11, 7.5])
+  for (const highRating of [0, 6, 3.5])
     assert(!settingsSchema.safeParse({ ...defaultSettings, highRating }).success);
   assert(
     !songSchema.safeParse({

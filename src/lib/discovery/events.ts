@@ -32,6 +32,13 @@ export async function settings(): Promise<Settings> {
   return {
     ...defaultSettings,
     ...saved,
+    // A threshold configured on the old ten-point scale has a different meaning.
+    ratingMax: defaultSettings.ratingMax,
+    highRating:
+      saved.ratingMax === defaultSettings.ratingMax &&
+      saved.highRating !== undefined
+        ? saved.highRating
+        : defaultSettings.highRating,
     forwardEvents: useDefaults ? defaultSettings.forwardEvents : forwardEvents,
   };
 }
@@ -126,6 +133,7 @@ export function safeMetaData(e: Event) {
     "answer",
     "rating",
     "rating_threshold",
+    "rating_max",
     "phone_submitted",
     "sms_subscribed",
     "cross_release",

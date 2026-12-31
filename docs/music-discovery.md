@@ -22,14 +22,14 @@ The existing home, unreleased-song catalog, player, stats, and admin uploads are
 - `model.ts`: validated song/question/settings contracts, variant rules and deterministic quality scoring.
 - `store.ts`: a narrow persistence adapter. Supabase uses compare-and-swap RPCs and row-level security; mock mode uses a serialized atomic file writer. Inserts are unique and claims are atomic across production instances.
 - `service.ts`: server-owned assignment, session context, consent, playback, feedback, phone submission and tracking attribution.
-- `events.ts`: stable server-generated event IDs and a Meta delivery outbox. Event custom data is explicitly allowlisted. Freeform feedback is private. Event IDs match browser Pixel `eventID` and server `event_id`; only selected, consented, non-internal events forward. Native streaming button navigation is server-only tracking to preserve mobile deep links.
+- `events.ts`: stable server-generated event IDs and a Meta delivery outbox. Event custom data is explicitly allowlisted. Freeform feedback is private. Event IDs match browser Pixel `eventID` and server `event_id`; only selected, non-internal events with Meta measurement enabled forward. Native streaming button navigation is server-only tracking to preserve mobile deep links.
 - `providers.ts`: Twilio sends and signed callback handling, safe retry rules, Meta CAPI and mock payload capture.
 - `report.ts` / `analytics.ts`: acquisition-based reporting and privacy-minimized CSV export. Initial reports explicitly stop at 10,000 records/table and disclose the bound; use warehouse queries before scaling beyond this MVP reporting window.
 - `Funnel.tsx`: public client bundle. Heavy admin code and Twilio remain server-only. Audio loads metadata only, starts from a user gesture, pauses in hidden tabs, and doesn't grant listening credit for seeks, muted playback or elapsed page time. Telemetry is first-party evidence, not proof of attention or downstream streaming.
 
 Sessions are HttpOnly signed cookies. Contacts use AES-256-GCM encryption and HMAC lookup IDs derived from `DISCOVERY_SECRET`. Do not change that secret without a reviewed re-encryption/rekey procedure. Phone numbers are never placed in URLs, events or CSV. Personalized links are 256-bit random tokens with hashed lookups; recoverable copies are encrypted solely for queued delivery and authorized mock inspection. These are delivery capabilities, not login credentials. A forwarded link does not prove the recipient's identity.
 
-Optional analytics starts off. Essential session/experiment/funnel state is retained for operation. Meta has a separate choice; withdrawal stops pending and future forwarding. Prior advertising events cannot be recalled by this application. No raw phone matching is sent to Meta. `fbp`/`fbc` are captured only after opt-in. Nothing reads Spotify private listening data.
+Visitors can change analytics and Meta ad measurement under **More Options**. Both start enabled in the US, Canadian provinces and territories outside Quebec, and local mock mode. Other or unknown production locations start with both off. Vercel provides the country and region. Saved choices persist. Global Privacy Control and Do Not Track override both settings. Automatic defaults are distinct from a saved decision and never create an explicit consent record. Essential session/experiment/funnel state is retained for operation. Meta has a separate choice; withdrawal stops pending and future forwarding. Prior advertising events cannot be recalled by this application. No raw phone matching is sent to Meta. `fbp`/`fbc` are captured only with Meta measurement enabled. Nothing reads Spotify private listening data.
 
 ## Configure Supabase
 
@@ -63,8 +63,8 @@ Use a separate destination for each prompt. Admin → Discovery → Song pages �
 
 | Destination example | After choosing a streaming service | Positive event |
 | --- | --- | --- |
-| `/where-i-want-u?ask=fan` | Rate likelihood of becoming a fan from 1 to 10 | HighRating and FanIntent at 8+ by default |
-| `/where-i-want-u?ask=rate` | Rate the song from 1 to 10 | HighRating and FanIntent at 8+ by default |
+| `/where-i-want-u?ask=fan` | Rate likelihood of becoming a fan from 1 to 5 | HighRating and FanIntent at 4+ by default |
+| `/where-i-want-u?ask=rate` | Rate the song from 1 to 5 | HighRating and FanIntent at 4+ by default |
 | `/where-i-want-u?ask=more` | Yes or Not yet to more music | WantsMoreMusic and FanIntent on Yes |
 | `/where-i-want-u?ask=updates` | Optional release text signup, with a direct skip | PhoneSubmitted, SMSMarketingSubscribed and FanIntent on opt-in |
 | `/where-i-want-u?ask=phone` | Valid phone number required, no texts | PhoneSubmitted |
@@ -77,19 +77,19 @@ Use **FanIntent** as the website custom conversion for explicit interest. Confir
 
 The dashboard groups acquisitions by their first prompt and excludes those overrides from the default experiment comparison. Conversion payloads carry the prompt used at submission in `ask`. Campaign attribution in the acquisition report follows the original acquisition. A public prompt cannot force QA, change the threshold, enable tracking, or pick a redirect URL.
 
-Email unlocks store encrypted addresses on the acquisition and are removed with browser history. Phone unlocks use encrypted contacts. Neither grants marketing permission. Release-only signups record separate consent for future announcements without sending a song text. No automatic release broadcasts are implemented.
+Email unlocks store encrypted addresses on the acquisition and are removed with browser history. Phone unlocks use encrypted contacts. Neither grants marketing permission. Submitting **Sign me up for release texts** records permission for future announcements without sending a song text. Skipping leaves the number unsubmitted, even if the field is filled. No automatic release broadcasts are implemented.
 
 ### Rating → HighRating
 
-Set a song's question type to **1–10 song rating**. Visitors can replay the preview on the rating step, and everyone gets the streaming links whatever they score. A rating at or above **High rating threshold** (Admin → Discovery → settings, default 8) emits `HighRating` once per visitor/song through the Pixel and CAPI with the same event ID. The event includes the rating and the threshold in force; written feedback is never sent. Changing the threshold affects only later ratings. `QualifiedFan` stays separate and still ignores ratings in common mode.
+Set a song's question type to **1–5 song rating**. Visitors can replay the preview on the rating step, and everyone gets the streaming links whatever they score. A rating at or above **High rating threshold** (Admin → Discovery → settings, default 4) emits `HighRating` once per visitor/song through the Pixel and CAPI with the same event ID. The event includes the rating and the threshold in force; written feedback is never sent. Changing this threshold affects only future `HighRating` events. `FanIntent` always uses 4 or 5 for both rating prompts. Previously saved songs use the five-point options on load. Historical scores retain their original scale in CSV exports and are converted proportionally for the dashboard average. `QualifiedFan` stays separate and still ignores ratings in common mode.
 
-As with every event, `HighRating` needs the visitor's Meta choice before they rate. A rating given first is stored but is not sent retroactively. To optimize ads for it, create a custom conversion on the `HighRating` event in Events Manager once test events arrive. Use the destination URL and URL parameters shown for each song in the admin; opted-in visits then report by campaign, ad set and ad.
+As with every event, `HighRating` requires Meta measurement to be enabled when the visitor rates. A rating given first is stored but is not sent retroactively. To optimize ads for it, create a custom conversion on the `HighRating` event in Events Manager once test events arrive. Use the destination URL and URL parameters shown for each song in the admin; measured visits then report by campaign, ad set and ad.
 
 The Pixel loads only on public song pages: never for internal QA, never on personal `/t/` links, and with automatic button/page capture turned off. CAPI sends the browser user agent, which Meta requires for website events. It is stored only while the Meta choice is on.
 
 ## Experiments and reporting
 
-Each variant's question (song's own, 1–10 rating, expected listens, wants more music, open to being a fan, none) and contact step (required or optional song text, phone, optional release signup, email or off) are set in the admin. The defaults below match the original brief. A visitor keeps the setup they were first assigned. Written feedback is optional, required or off per song. Email and phone capture work independently of text delivery. One-time song texts are off for new songs and also need `SMS_SENDING_ENABLED`.
+Each variant's question (song's own, 1–5 rating, expected listens, wants more music, open to being a fan, none) and contact step (required or optional song text, phone, optional release signup, email or off) are set in the admin. The defaults below match the original brief. A visitor keeps the setup they were first assigned. Written feedback is optional, required or off per song. Email and phone capture work independently of text delivery. One-time song texts are off for new songs and also need `SMS_SENDING_ENABLED`.
 
 Default B: required song question, optional phone. Active experiment defaults to 25% each A/B/C/D. Saving settings creates a version; previous visitor/song assignments persist. The owner can force an internal QA variant through a server action. Public prompts leave the underlying assignment intact. Internal traffic never forwards to Meta and is excluded from reports by default.
 

@@ -24,14 +24,14 @@ export default function Terms() {
         depends on your carrier and is not guaranteed.
       </p>
       <p>
-        A release-only signup lets Zac send up to four new music texts per
-        month. You can skip it and continue. Entering a number or email solely
-        to open a streaming link never signs you up for updates.
+        Selecting “Sign me up for release texts” lets Zac send up to four new
+        music texts per month. You can skip it and continue. Entering a number
+        or email solely to open a streaming link never signs you up for updates.
       </p>
       <h2 className="mt-6 text-xl font-bold">Your choices</h2>
       <p>
         You may decline optional tracking and withdraw advertising consent
-        through Privacy choices on a song page. Song links may be subject to the
+        through More Options on a song page. Song links may be subject to the
         destination service&apos;s terms. You must own or be authorized to use
         the phone number you submit.
       </p>

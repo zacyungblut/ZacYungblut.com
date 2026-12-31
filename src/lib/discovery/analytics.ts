@@ -1,3 +1,4 @@
+import { ratingMax } from "./public";
 import { acquisitionId } from "./events";
 import { variants, type Acquisition, type Event, type SMS } from "./model";
 export const percent = (n: number, d: number) =>
@@ -24,7 +25,10 @@ export function summarize(
   const sent = sms.filter((s) =>
     ["accepted", "delivered"].includes(s.status),
   ).length;
-  const ratings = acquisitions.flatMap((a) => a.rating ?? []);
+  // Preserve historical values in storage and display the average out of five.
+  const ratings = acquisitions.flatMap((a) =>
+    a.rating ? [(a.rating * ratingMax) / (a.ratingMax ?? 10)] : [],
+  );
   const highRatings = acquisitions.filter((a) => a.highRating).length;
   const smsVisits = unique(
     named("SMSLinkVisited"),

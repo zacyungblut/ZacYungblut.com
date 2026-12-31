@@ -30,6 +30,7 @@ type Boot = {
   answer?: string;
 
   consent: Preferences;
+  privacySignal: boolean;
   events: PublicEvent[];
   mock: boolean;
   smsAvailable: boolean;
@@ -263,7 +264,7 @@ export function Funnel({
           phone: phone.trim().startsWith("+")
             ? phone.trim()
             : `${country}${phone}`,
-          marketing: !captureOnly && marketing,
+          marketing: updatesOnly || (!captureOnly && marketing),
           website,
         });
         setBoot({ ...boot, phone: true });
@@ -354,6 +355,15 @@ export function Funnel({
                 key={option}
                 type="button"
                 variant="choice"
+                data-tone={
+                  rating
+                    ? option
+                    : question.type === "yesno"
+                      ? /^yes$/i.test(option)
+                        ? "5"
+                        : "1"
+                      : undefined
+                }
                 aria-pressed={answer === option}
                 disabled={busy}
                 onClick={() => setAnswer(option)}
@@ -484,15 +494,14 @@ export function Funnel({
             autoComplete="off"
             aria-hidden="true"
           />
-          {!captureOnly && (
+          {!captureOnly && !updatesOnly && (
             <label className="consent-check">
               <input
                 type="checkbox"
                 checked={marketing}
-                required={updatesOnly}
                 onChange={(e) => setMarketing(e.target.checked)}
               />
-              <span>{updatesOnly ? updatesConsent : consentText}</span>
+              <span>{consentText}</span>
             </label>
           )}
           <p className="disclosure">
@@ -513,7 +522,7 @@ export function Funnel({
               : captureOnly
                 ? `Continue to ${destination}`
                 : updatesOnly
-                  ? "Sign up and continue"
+                  ? updatesConsent
                   : "Text me the song"}
           </Button>
           {platform && !captureOnly && boot?.phoneStep !== "required" && (
@@ -682,28 +691,9 @@ export function Funnel({
               setPrivacy(true);
             }}
           >
-            Privacy choices
+            More Options
           </Button>
         </footer>
-        {boot && !boot.consent.analytics && !boot.consent.decided && (
-          <aside className="privacy-nudge">
-            <p>Allow site analytics and Meta ad measurement?</p>
-            <Button
-              variant="quiet"
-              disabled={busy}
-              onClick={() => void savePrivacy(true, true)}
-            >
-              Allow both
-            </Button>
-            <Button
-              variant="quiet"
-              disabled={busy}
-              onClick={() => void savePrivacy(false, false)}
-            >
-              No thanks
-            </Button>
-          </aside>
-        )}
       </section>
       {showGate && (
         <dialog
@@ -753,13 +743,15 @@ export function Funnel({
         >
           <h2 id="privacy-title">Privacy choices</h2>
           <p>
-            Essential cookies remember your progress on this song. Both options
-            below are voluntary.
+            {boot?.privacySignal
+              ? "Your browser has asked us to turn off tracking."
+              : "You can change these settings at any time. Essential cookies remember your progress on this song."}
           </p>
           <label className="consent-check">
             <input
               type="checkbox"
               checked={analyticsChoice}
+              disabled={boot?.privacySignal}
               onChange={(e) => {
                 setAnalyticsChoice(e.target.checked);
                 if (!e.target.checked) setMetaChoice(false);
@@ -774,7 +766,7 @@ export function Funnel({
             <input
               type="checkbox"
               checked={metaChoice}
-              disabled={!analyticsChoice}
+              disabled={boot?.privacySignal || !analyticsChoice}
               onChange={(e) => setMetaChoice(e.target.checked)}
             />
             <span>
@@ -784,7 +776,7 @@ export function Funnel({
             </span>
           </label>
           <Button
-            disabled={busy}
+            disabled={busy || boot?.privacySignal}
             onClick={() => void savePrivacy(analyticsChoice, metaChoice)}
           >
             Save my choices

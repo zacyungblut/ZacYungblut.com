@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { Song } from "@/lib/discovery/model";
-import { demoSong, withArtistLinks } from "@/lib/discovery/model";
+import { demoSong, currentSong } from "@/lib/discovery/model";
 import {
   feedbackModes,
   isRating,
@@ -22,7 +22,7 @@ export function SongEditor({
 }) {
   const [value, setValue] = useState<Song>(
     song
-      ? withArtistLinks(song)
+      ? currentSong(song)
       : {
           ...demoSong,
           id: crypto.randomUUID(),
