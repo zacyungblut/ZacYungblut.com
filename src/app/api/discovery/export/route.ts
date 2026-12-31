@@ -11,6 +11,7 @@ export async function GET(request: Request) {
       data.acquisitions.map((a) => ({
         song_id: a.songId,
         variant: a.variant,
+        first_prompt: a.entryAsk ?? "default",
         experiment_version: a.experimentVersion,
         acquired_at: a.assignedAt,
         preview_seconds: Math.round(a.seconds),
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
         answer: a.answer,
         rating: a.rating,
         high_rating: a.highRating ?? false,
+        email_submitted: !!a.encryptedEmail,
         phone_submitted: a.phone,
         marketing_subscribed: a.subscriber,
         streaming_clicked: a.clicked,

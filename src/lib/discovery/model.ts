@@ -1,10 +1,14 @@
+import { APPLE_MUSIC_URL, SPOTIFY_URL } from "../links";
 import { z } from "zod";
 
 import {
   armQuestions,
   defaultArms,
   feedbackModes,
+  isRating,
   phoneSteps,
+  prompts,
+  type Ask,
   questionPresets,
   questionTypes,
   ratingOptions,
@@ -71,18 +75,44 @@ export const songSchema = z.object({
       options: z.array(z.string().min(1).max(60)).min(2).max(10),
     })
     .refine(
-      (q) =>
-        q.type !== "rating" || q.options.join() === ratingOptions.join(),
+      (q) => !isRating(q.type) || q.options.join() === ratingOptions.join(),
       "Ratings always use the 1–10 scale.",
     ),
   feedback: z.enum(feedbackModes).optional(),
   demo: z.boolean().default(false),
 });
 export type Song = z.infer<typeof songSchema>;
-const armSchema = z.object({
-  question: z.enum(armQuestions),
-  phone: z.enum(phoneSteps),
-});
+// Temporary destinations until the owner replaces them in the song editor.
+export function withArtistLinks(song: Song): Song {
+  if (song.slug !== "where-i-want-u" || song.spotify || song.apple) return song;
+  return { ...song, spotify: SPOTIFY_URL, apple: APPLE_MUSIC_URL };
+}
+// Only the redirect route needs the destination URLs. Keep them out of the page payload.
+export function publicSong(song: Song) {
+  const { id, slug, title, artist, artwork, preview, feedback, demo } = song;
+  return {
+    id,
+    slug,
+    title,
+    artist,
+    artwork,
+    preview,
+    feedback,
+    demo,
+    platforms: (["spotify", "apple"] as const).filter((key) => song[key]),
+  };
+}
+export type PublicSong = ReturnType<typeof publicSong>;
+const armSchema = z
+  .object({
+    question: z.enum(armQuestions),
+    phone: z.enum(phoneSteps),
+    email: z.boolean().optional(),
+  })
+  .refine(
+    (arm) => !arm.email || arm.phone === "off",
+    "Choose one contact step.",
+  );
 export const settingsSchema = z.object({
   id: z.literal("main"),
   version: z.number().int().min(1),
@@ -146,6 +176,10 @@ export const defaultSettings: Settings = {
     "PreviewEngaged",
     "StreamingLinkClicked",
     "HighRating",
+    "PhoneSubmitted",
+    "EmailSubmitted",
+    "WantsMoreMusic",
+    "FanIntent",
     "QualifiedFan",
   ],
   smsTemplate:
@@ -173,6 +207,7 @@ export const demoSong: Song = {
 };
 export type Attribution = Record<string, string>;
 export type Preferences = {
+  decided?: boolean;
   analytics: boolean;
   meta: boolean;
   version: string;
@@ -199,6 +234,8 @@ export type Acquisition = {
   variant: Variant;
   // Snapshot of the variant's setup, so editing it never changes a visit in progress.
   arm?: Arm;
+  entryAsk?: Ask;
+  answers?: Partial<Record<Question["type"], string>>;
   experimentVersion: number;
   assignedAt: string;
   attribution: Attribution;
@@ -213,6 +250,8 @@ export type Acquisition = {
   rating?: number;
   highRating?: boolean;
   phone: boolean;
+  encryptedEmail?: string;
+  requestedText?: boolean;
   subscriber: boolean;
   clicked: boolean;
   more: boolean;
@@ -335,15 +374,35 @@ export function assignVariant(
   }
   return "D";
 }
-export function flow(a: Pick<Acquisition, "variant" | "arm">, song: Song) {
-  const arm = a.arm ?? defaultArms[a.variant];
+export function flow(
+  a: Pick<Acquisition, "variant"> & Partial<Acquisition>,
+  song: Song,
+  ask?: Ask,
+) {
+  const arm: Arm = ask ? prompts[ask] : (a.arm ?? defaultArms[a.variant]);
   const question: Question | null =
     arm.question === "none"
       ? null
-      : arm.question === "song" || arm.question === song.question.type
+      : arm.question === "song" || (!ask && arm.question === song.question.type)
         ? song.question
         : questionPresets[arm.question];
-  return { question, phoneStep: arm.phone };
+  const answer = question
+    ? (a.answers?.[question.type] ??
+      (a.questionType === question.type ? a.answer : undefined))
+    : undefined;
+  const phone =
+    arm.phone === "updates"
+      ? a.subscriber
+      : arm.phone === "capture"
+        ? a.phone
+        : (a.requestedText ?? a.phone);
+  return {
+    question,
+    answer,
+    phone: !!phone,
+    phoneStep: arm.phone,
+    emailRequired: !!arm.email,
+  };
 }
 export function quality(a: Acquisition, q: Settings["qualification"]) {
   const w = q.weights;

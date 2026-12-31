@@ -31,6 +31,7 @@ export async function report(filters: Filters) {
     (a) =>
       allowed.has(a.sessionId) &&
       (!filters.song || a.songId === filters.song) &&
+      (!filters.ask || (a.entryAsk ?? "default") === filters.ask) &&
       (!filters.variant || a.variant === filters.variant) &&
       (!filters.version || String(a.experimentVersion) === filters.version) &&
       (!filters.from || a.assignedAt >= filters.from) &&

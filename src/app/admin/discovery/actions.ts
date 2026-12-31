@@ -58,7 +58,12 @@ export async function saveSettings(form: FormData) {
     arms: Object.fromEntries(
       variants.map((v) => [
         v,
-        { question: form.get(`question_${v}`), phone: form.get(`phone_${v}`) },
+        {
+          question: form.get(`question_${v}`),
+          ...(form.get(`contact_${v}`) === "email"
+            ? { phone: "off", email: true }
+            : { phone: form.get(`contact_${v}`) }),
+        },
       ]),
     ),
     highRating: Number(form.get("highRating")),

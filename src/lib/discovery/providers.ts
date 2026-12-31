@@ -3,6 +3,7 @@ import twilio from "twilio";
 import dayjs from "dayjs";
 import { read, write, mutate, list } from "./store";
 import { decrypt, digest, hash, mockMode, now, later, siteUrl } from "./config";
+import { parseAsk } from "./public";
 import { context, getSong } from "./service";
 import { emit, safeMetaData, settings } from "./events";
 import type { SMS } from "./model";
@@ -170,6 +171,7 @@ export async function forwardMeta(id: string) {
   )
     return;
   const song = await getSong(event.songId);
+  const ask = parseAsk(event.data.ask);
   const payload = {
     data: [
       {
@@ -177,7 +179,7 @@ export async function forwardMeta(id: string) {
         event_id: event.id,
         event_time: dayjs(event.at).unix(),
         action_source: "website",
-        event_source_url: `${siteUrl()}/${song?.slug ?? ""}`,
+        event_source_url: `${siteUrl()}/${song?.slug ?? ""}${ask ? `?ask=${ask}` : ""}`,
         user_data: {
           external_id: [hash(event.sessionId)],
           ...(session.userAgent

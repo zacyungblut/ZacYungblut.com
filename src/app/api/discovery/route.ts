@@ -10,6 +10,8 @@ import {
   playback,
   feedback,
   requestSMS,
+  submitEmail,
+  smsAvailable,
   visitLink,
   heartbeatSchema,
   deleteSession,
@@ -18,6 +20,7 @@ import { flushProviders } from "@/lib/discovery/providers";
 import { isAdminAuthed } from "@/lib/admin-auth";
 import { rateLimit } from "@/lib/discovery/store";
 import { digest, mockMode, now } from "@/lib/discovery/config";
+import { parseAsk } from "@/lib/discovery/public";
 import { flow, variants } from "@/lib/discovery/model";
 import { emit, settings } from "@/lib/discovery/events";
 export const runtime = "nodejs";
@@ -29,6 +32,7 @@ const base = z.object({
     "playback",
     "feedback",
     "phone",
+    "email",
     "visit",
     "delete",
     "phoneShown",
@@ -45,6 +49,7 @@ export async function POST(request: Request) {
     if (raw.length > 12000) return json({ error: "Request too large." }, 413);
     const input = JSON.parse(raw);
     const body = base.parse(input);
+    const ask = parseAsk(input.ask);
     const id = await sessionId(body.action === "open");
     after(async () => {
       try {
@@ -75,26 +80,17 @@ export async function POST(request: Request) {
         admin,
         z.record(z.string(), z.unknown()).parse(input.params ?? {}),
         force,
+        ask,
       );
       const cfg = await settings();
       return json({
-        ...flow(result.acquisition, song),
-        answer: result.acquisition.answer,
-        phone: result.acquisition.phone,
+        ...flow(result.acquisition, song, ask),
+        emailSubmitted: !!result.acquisition.encryptedEmail,
         seconds: result.acquisition.seconds,
         consent: result.session.consent,
         events: result.events,
         mock: mockMode(),
-        smsAvailable:
-          song.sms &&
-          (mockMode() || Boolean(song.spotify || song.apple)) &&
-          (mockMode() ||
-            (process.env.SMS_SENDING_ENABLED === "true" &&
-              Boolean(
-                process.env.TWILIO_ACCOUNT_SID &&
-                process.env.TWILIO_AUTH_TOKEN &&
-                process.env.TWILIO_MESSAGING_SERVICE_SID,
-              ))),
+        smsAvailable: smsAvailable(song),
         pixel:
           process.env.META_FORWARDING_ENABLED === "true" &&
           !mockMode() &&
@@ -132,7 +128,9 @@ export async function POST(request: Request) {
       case "phoneShown":
         return json({
           events: [
-            await emit(ctx.session, ctx.acquisition, "PhoneFormShown"),
+            await emit(ctx.session, ctx.acquisition, "PhoneFormShown", {
+              ask: ask ?? "default",
+            }),
           ].filter(Boolean),
         });
       case "playback":
@@ -157,7 +155,14 @@ export async function POST(request: Request) {
             ctx.song,
             data.answer,
             data.text,
+            ask,
           ),
+        );
+      }
+      case "email": {
+        const email = z.string().max(254).parse(input.email);
+        return json(
+          await submitEmail(ctx.session, ctx.acquisition, ctx.song, email, ask),
         );
       }
       case "phone": {
@@ -181,6 +186,7 @@ export async function POST(request: Request) {
             data.phone,
             data.marketing,
             data.website,
+            ask,
           ),
         );
       }
