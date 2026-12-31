@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { z } from "zod";
+import { parseAsk } from "@/lib/discovery/public";
 import { guard, json, sessionId } from "@/lib/discovery/http";
 import { context, streamingClick, isBot } from "@/lib/discovery/service";
 import { flushProviders } from "@/lib/discovery/providers";
@@ -23,6 +24,7 @@ export async function POST(request: Request) {
       c.song,
       platform,
       token,
+      parseAsk(form.get("ask")),
     );
     after(async () => {
       await flushProviders();

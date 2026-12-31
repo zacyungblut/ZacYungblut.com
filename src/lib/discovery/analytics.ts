@@ -1,3 +1,4 @@
+import { acquisitionId } from "./events";
 import { variants, type Acquisition, type Event, type SMS } from "./model";
 export const percent = (n: number, d: number) =>
   d ? `${((100 * n) / d).toFixed(1)}%` : "—";
@@ -45,6 +46,8 @@ export function summarize(
     averageRating: ratings.length
       ? (ratings.reduce((s, r) => s + r, 0) / ratings.length).toFixed(1)
       : "—",
+    fanIntent: named("FanIntent").length,
+    emails: acquisitions.filter((a) => a.encryptedEmail).length,
     phones,
     phoneRate: percent(phones, n),
     formRate: percent(phones, forms),
@@ -75,10 +78,11 @@ export function variantReport(
   return variants.map((variant) => {
     const a = acquisitions.filter((a) => a.variant === variant);
     const keys = new Set(a.map((a) => a.id));
-    const e = events.filter((e) => e.variant === variant);
-    const s = sms.filter((s) =>
-      a.some((x) => x.sessionId === s.sessionId && x.songId === s.songId),
+    const e = events.filter(
+      (e) =>
+        e.variant === variant && keys.has(acquisitionId(e.sessionId, e.songId)),
     );
+    const s = sms.filter((s) => keys.has(acquisitionId(s.sessionId, s.songId)));
     return { variant, ...summarize(a, e, s), keys };
   });
 }

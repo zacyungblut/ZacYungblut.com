@@ -17,7 +17,23 @@ export async function settings(): Promise<Settings> {
     saved.highRating === undefined
       ? [...new Set([...saved.forwardEvents, "HighRating"])]
       : saved.forwardEvents;
-  return { ...defaultSettings, ...saved, forwardEvents };
+  // Only upgrade the untouched starter allowlist. Preserve explicit owner selections.
+  const starter = [
+    "PageView",
+    "PreviewEngaged",
+    "StreamingLinkClicked",
+    "HighRating",
+    "QualifiedFan",
+  ];
+  const useDefaults =
+    saved.version === 1 &&
+    starter.length === forwardEvents.length &&
+    starter.every((name) => forwardEvents.includes(name));
+  return {
+    ...defaultSettings,
+    ...saved,
+    forwardEvents: useDefaults ? defaultSettings.forwardEvents : forwardEvents,
+  };
 }
 export const acquisitionId = (sessionId: string, songId: string) =>
   hash(`${sessionId}:${songId}`);
@@ -40,7 +56,7 @@ export async function emit(
     variant: a.variant,
     experimentVersion: a.experimentVersion,
     attribution: a.attribution,
-    data,
+    data: a.entryAsk ? { ask: a.entryAsk, ...data } : data,
     consent: { ...session.consent },
     internal: session.internal,
     linkAssociated,
@@ -103,6 +119,7 @@ export async function qualify(
 export function safeMetaData(e: Event) {
   const allowed = [
     "platform",
+    "ask",
     "playback_seconds",
     "score",
     "mode",

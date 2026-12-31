@@ -5,9 +5,16 @@ import dayjs from "dayjs";
 import { z } from "zod";
 import { read, write, mutate, list, rateLimit, remove } from "./store";
 import { now, digest, encrypt, hash, token, mockMode } from "./config";
+import {
+  isRating,
+  type Ask,
+  updatesConsent,
+  updatesDisclosure,
+} from "./public";
 import { settings, emit, qualify, acquisitionId } from "./events";
 import {
   assignVariant,
+  withArtistLinks,
   consentText,
   consentVersion,
   disclosure,
@@ -21,14 +28,15 @@ import {
 } from "./model";
 
 export async function findSong(slug: string) {
-  return (
-    (await list("songs", { slug, active: true }, 2)).find(
-      (s) => s.status !== "draft",
-    ) ?? null
+  const song = (await list("songs", { slug, active: true }, 2)).find(
+    (s) => s.status !== "draft",
   );
+  return song ? withArtistLinks(song) : null;
 }
-export const getSong = async (id: string) =>
-  (await read("songs", id))?.data ?? null;
+export async function getSong(id: string) {
+  const song = (await read("songs", id))?.data;
+  return song ? withArtistLinks(song) : null;
+}
 const attributionKeys = [
   "fbclid",
   "utm_source",
@@ -53,6 +61,7 @@ export async function openSession(
   internal: boolean,
   params: Record<string, unknown>,
   force?: Variant,
+  ask?: Ask,
 ) {
   const at = now();
   await write("sessions", {
@@ -67,10 +76,20 @@ export async function openSession(
   });
   const session = await mutate("sessions", id, (s) => {
     const attrs = s.consent.analytics ? attribution(params) : {};
+    const click =
+      s.consent.meta &&
+      typeof params.fbclid === "string" &&
+      /^[\w-]{1,370}$/.test(params.fbclid)
+        ? params.fbclid
+        : undefined;
     return {
       ...s,
       internal: s.internal || internal,
       lastSeen: at,
+      fbc:
+        click && !s.fbc?.endsWith(`.${click}`)
+          ? `fb.1.${Date.now()}.${click}`
+          : s.fbc,
       firstTouch: Object.keys(s.firstTouch).length ? s.firstTouch : attrs,
       lastTouch: Object.keys(attrs).length ? attrs : s.lastTouch,
     };
@@ -89,6 +108,7 @@ export async function openSession(
     songId: song.id,
     variant,
     arm: config.arms[variant],
+    entryAsk: ask,
     experimentVersion: config.version,
     assignedAt: at,
     attribution: session.lastTouch,
@@ -141,6 +161,7 @@ export async function consent(
   const updated = await mutate("sessions", session.id, (s) => ({
     ...s,
     consent: {
+      decided: true,
       analytics: input.analytics,
       meta: input.analytics && input.meta,
       version: "tracking-1",
@@ -280,8 +301,9 @@ export async function feedback(
   song: Song,
   answer: string,
   text: string,
+  ask?: Ask,
 ) {
-  const { question } = flow(a, song);
+  const { question } = flow(a, song, ask);
   if (!question) throw new Error("This variant does not collect an answer.");
   if (!question.options.includes(answer))
     throw new Error("Choose one of the available answers.");
@@ -290,7 +312,7 @@ export async function feedback(
   if (song.feedback === "required" && !text.trim())
     throw new Error("Add a word or two about the song.");
   const threshold = (await settings()).highRating;
-  const rating = question.type === "rating" ? Number(answer) : undefined;
+  const rating = isRating(question.type) ? Number(answer) : undefined;
   const high = rating !== undefined && rating >= threshold;
   const savedFeedback = {
     id: a.id,
@@ -306,22 +328,115 @@ export async function feedback(
     ...v,
     answer,
     questionType: question.type,
+    answers: { ...v.answers, [question.type]: answer },
     rating,
     highRating: v.highRating || high,
     more: question.type === "yesno" && /^yes$/i.test(answer),
   }));
+  const signal = { ask: ask ?? "default" };
+  const positiveFan =
+    question.type === "fan" &&
+    ["Already am", "I'm open to it"].includes(answer);
+  const events = await Promise.all([
+    emit(session, updated, "ListeningIntentSubmitted", { ...signal, answer }),
+    updated.more ? emit(session, updated, "WantsMoreMusic", signal) : null,
+    high || updated.more || positiveFan
+      ? emit(session, updated, "FanIntent", signal)
+      : null,
+    high
+      ? emit(session, updated, "HighRating", {
+          ...signal,
+          rating,
+          rating_threshold: threshold,
+        })
+      : null,
+  ]);
+  return { events: events.filter(Boolean) };
+}
+export async function submitEmail(
+  session: Session,
+  a: Acquisition,
+  song: Song,
+  email: string,
+  ask?: Ask,
+) {
+  const step = flow(a, song, ask);
+  if (!step.emailRequired) throw new Error("This page does not collect email.");
+  if (step.question && !step.answer)
+    throw new Error("Please answer the listening question first.");
+  const address = z.email().max(254).safeParse(email.trim());
+  if (!address.success) throw new Error("Enter a valid email address.");
+  // This unlocks a link for this browser only. It grants no marketing permission.
+  const updated = await mutate("acquisitions", a.id, (v) => ({
+    ...v,
+    encryptedEmail: v.encryptedEmail ?? encrypt(address.data),
+  }));
   return {
     events: [
-      await emit(session, updated, "ListeningIntentSubmitted", { answer }),
-      high
-        ? await emit(session, updated, "HighRating", {
-            rating,
-            rating_threshold: threshold,
-          })
-        : null,
+      await emit(session, updated, "EmailSubmitted", { ask: ask ?? "default" }),
     ].filter(Boolean),
   };
 }
+
+export function smsAvailable(song: Song) {
+  return (
+    song.sms &&
+    (mockMode() ||
+      Boolean(
+        (song.spotify || song.apple) &&
+          process.env.SMS_SENDING_ENABLED === "true" &&
+          process.env.TWILIO_ACCOUNT_SID &&
+          process.env.TWILIO_AUTH_TOKEN &&
+          process.env.TWILIO_MESSAGING_SERVICE_SID,
+      ))
+  );
+}
+
+async function recordPhone(
+  session: Session,
+  a: Acquisition,
+  cid: string,
+  {
+    subscriber,
+    marketing,
+    requestedText,
+    ask,
+  }: {
+    subscriber: boolean;
+    marketing: boolean;
+    requestedText: boolean;
+    ask?: Ask;
+  },
+) {
+  await mutate("sessions", session.id, (s) => ({ ...s, contactId: cid }));
+  const updated = await mutate("acquisitions", a.id, (v) => ({
+    ...v,
+    phone: true,
+    requestedText: requestedText || (v.requestedText ?? v.phone),
+    subscriber,
+    contactId: cid,
+  }));
+  return (
+    await Promise.all([
+      emit(session, updated, "PhoneSubmitted", {
+        ask: ask ?? "default",
+        phone_submitted: true,
+        sms_subscribed: marketing,
+      }),
+      marketing
+        ? emit(session, updated, "SMSMarketingSubscribed", {
+            ask: ask ?? "default",
+            sms_subscribed: true,
+          })
+        : null,
+      marketing
+        ? emit(session, updated, "FanIntent", { ask: ask ?? "default" })
+        : null,
+      ...(await qualify(session, updated)),
+    ])
+  ).filter(Boolean);
+}
+
 export async function requestSMS(
   session: Session,
   a: Acquisition,
@@ -329,17 +444,23 @@ export async function requestSMS(
   phone: string,
   marketing: boolean,
   honeypot: string,
+  ask?: Ask,
 ) {
   if (honeypot) throw new Error("Unable to send this request.");
-  if (
-    !song.sms ||
-    flow(a, song).phoneStep === "off" ||
-    (!mockMode() && !song.spotify && !song.apple)
-  )
+  const step = flow(a, song, ask);
+  const captureOnly = step.phoneStep === "capture";
+  const updatesOnly = step.phoneStep === "updates";
+  const sendSong =
+    step.phoneStep === "required" || step.phoneStep === "optional";
+  if (step.phoneStep === "off" || (sendSong && !smsAvailable(song)))
     throw new Error(
-      "Text delivery is unavailable. Listen using the links below.",
+      "Text delivery is unavailable. Reload the page to continue.",
     );
-  if (flow(a, song).question && !a.answer)
+  if (captureOnly && marketing)
+    throw new Error("Release signup is unavailable here.");
+  if (updatesOnly && !marketing)
+    throw new Error("Choose release texts or skip this step.");
+  if (step.question && !step.answer)
     throw new Error("Please answer the listening question first.");
   const parsed = parsePhoneNumberFromString(phone);
   if (!parsed?.isValid())
@@ -348,32 +469,21 @@ export async function requestSMS(
   const mid = hash(
     `song-sms:${cid}:${song.id}:${dayjs().format("YYYY-MM-DD")}`,
   );
-  const previous = await read("sms", mid);
+  const previous = sendSong ? await read("sms", mid) : null;
   if (previous) {
     const contact = await read("contacts", cid);
-    await mutate("sessions", session.id, (s) => ({ ...s, contactId: cid }));
-    await mutate("acquisitions", a.id, (v) => ({
-      ...v,
-      phone: true,
+    const events = await recordPhone(session, a, cid, {
       subscriber: contact?.data.marketing === true,
-      contactId: cid,
-    }));
-    return { status: previous.data.status, events: [], duplicate: true };
+      marketing: false,
+      requestedText: true,
+      ask,
+    });
+    return { status: previous.data.status, events, duplicate: true };
   }
   await rateLimit(`phone:${cid}`, 3, 86400);
   await rateLimit(`sms-session:${session.id}`, 3, 86400);
-  if (
-    !mockMode() &&
-    (process.env.SMS_SENDING_ENABLED !== "true" ||
-      !process.env.TWILIO_ACCOUNT_SID ||
-      !process.env.TWILIO_AUTH_TOKEN ||
-      !process.env.TWILIO_MESSAGING_SERVICE_SID)
-  )
-    throw new Error(
-      "Text delivery is unavailable. You can still open the song below.",
-    );
   const existing = await read("contacts", cid);
-  if (existing?.data.stopped)
+  if (!captureOnly && existing?.data.stopped)
     throw new Error(
       "This number has opted out. Use the streaming links instead.",
     );
@@ -385,32 +495,51 @@ export async function requestSMS(
     marketing: false,
     stopped: false,
   });
-  await mutate("contacts", cid, (c) => ({
+  const contact = await mutate("contacts", cid, (c) => ({
     ...c,
     marketing: c.stopped ? false : c.marketing || marketing,
     lastEngagement: now(),
   }));
-  await write("consents", {
-    id: token(),
-    sessionId: session.id,
-    contactId: cid,
-    kind: "one-time-song",
-    language: `Text me the song. ${disclosure}`,
-    version: consentVersion,
-    at: now(),
-    granted: true,
-  });
+  if (!captureOnly && contact.stopped)
+    throw new Error("This number has opted out.");
+  if (sendSong)
+    await write("consents", {
+      id: token(),
+      sessionId: session.id,
+      contactId: cid,
+      kind: "one-time-song",
+      language: `Text me the song. ${disclosure}`,
+      version: consentVersion,
+      at: now(),
+      granted: true,
+    });
   if (marketing)
     await write("consents", {
       id: token(),
       sessionId: session.id,
       contactId: cid,
       kind: "release-marketing",
-      language: `${consentText} ${disclosure}`,
+      language: updatesOnly
+        ? `${updatesConsent} ${updatesDisclosure}`
+        : `${consentText} ${disclosure}`,
       version: consentVersion,
       at: now(),
       granted: true,
     });
+  const record = () =>
+    recordPhone(session, a, cid, {
+      subscriber: contact.marketing,
+      marketing,
+      requestedText: sendSong,
+      ask,
+    });
+  if (!sendSong) {
+    return {
+      status: updatesOnly ? "subscribed" : "saved",
+      events: await record(),
+      duplicate: false,
+    };
+  }
   const raw = token();
   const lid = hash(raw);
   const claimed = await write("sms", {
@@ -424,10 +553,8 @@ export async function requestSMS(
     createdAt: now(),
     attempts: 0,
   });
-  if (!claimed) {
-    await remove("links", lid);
-    return { status: "queued", events: [], duplicate: true };
-  }
+  if (!claimed)
+    return { status: "queued", events: await record(), duplicate: true };
   await write("links", {
     id: lid,
     sessionId: session.id,
@@ -436,28 +563,7 @@ export async function requestSMS(
     smsId: mid,
     createdAt: now(),
   });
-  await mutate("sessions", session.id, (s) => ({ ...s, contactId: cid }));
-  const updated = await mutate("acquisitions", a.id, (v) => ({
-    ...v,
-    phone: true,
-    subscriber: marketing || existing?.data.marketing === true,
-    contactId: cid,
-  }));
-  const events = [
-    await emit(session, updated, "PhoneSubmitted", {
-      phone_submitted: true,
-      sms_subscribed: marketing,
-    }),
-    ...(marketing
-      ? [
-          await emit(session, updated, "SMSMarketingSubscribed", {
-            sms_subscribed: true,
-          }),
-        ]
-      : []),
-    ...(await qualify(session, updated)),
-  ].filter(Boolean);
-  return { status: "queued", events, duplicate: false };
+  return { status: "queued", events: await record(), duplicate: false };
 }
 export async function resolveLink(raw: string) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(raw)) return null;
@@ -498,6 +604,7 @@ export async function streamingClick(
   song: Song,
   platform: "spotify" | "apple",
   raw?: string,
+  ask?: Ask,
 ) {
   let origin = a;
   let source = session;
@@ -516,25 +623,20 @@ export async function streamingClick(
     linked = true;
   }
   // Required phone is a funnel choice, never ongoing marketing consent. Provider outages always offer a music fallback.
-  const smsReady =
-    mockMode() ||
-    (process.env.SMS_SENDING_ENABLED === "true" &&
-      Boolean(
-        process.env.TWILIO_ACCOUNT_SID &&
-        process.env.TWILIO_AUTH_TOKEN &&
-        process.env.TWILIO_MESSAGING_SERVICE_SID,
-      ));
-  const step = flow(a, song);
-  if (!raw && step.question && !a.answer)
+  const step = flow(a, song, ask);
+  if (!raw && step.question && !step.answer)
     throw new Error("Answer the listening question first.");
   if (
     !raw &&
-    song.sms &&
-    smsReady &&
+    smsAvailable(song) &&
     step.phoneStep === "required" &&
-    !a.phone
+    !step.phone
   )
     throw new Error("Request the song text first.");
+  if (!raw && step.phoneStep === "capture" && !step.phone)
+    throw new Error("Enter your number first.");
+  if (!raw && step.emailRequired && !a.encryptedEmail)
+    throw new Error("Enter your email first.");
   const destination = song[platform];
   if (!destination)
     throw new Error("This streaming destination has not been configured.");
@@ -546,7 +648,7 @@ export async function streamingClick(
     source,
     updated,
     "StreamingLinkClicked",
-    { platform },
+    { platform, ask: raw ? "text-link" : (ask ?? "default") },
     `StreamingLinkClicked:${platform}:${raw ? hash(raw) : "web"}`,
     linked,
   );
