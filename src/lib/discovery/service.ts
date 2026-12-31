@@ -9,6 +9,7 @@ import {
   isRating,
   type Ask,
   updatesConsent,
+  updatesVersion,
   fanIntentRating,
   ratingMax,
   updatesDisclosure,
@@ -64,6 +65,12 @@ export async function openSession(
   params: Record<string, unknown>,
   force?: Variant,
   ask?: Ask,
+  measurement?: {
+    enabled: boolean;
+    blocked: boolean;
+    userAgent?: string;
+    fbp?: string;
+  },
 ) {
   const at = now();
   await write("sessions", {
@@ -73,13 +80,42 @@ export async function openSession(
     firstSong: song.id,
     firstTouch: {},
     lastTouch: {},
-    consent: { analytics: false, meta: false, version: "tracking-1", at },
+    consent: {
+      analytics: false,
+      meta: false,
+      decided: false,
+      version: "tracking-2",
+      at,
+    },
     internal,
   });
   const session = await mutate("sessions", id, (s) => {
-    const attrs = s.consent.analytics ? attribution(params) : {};
+    // An automatic default is not evidence of a visitor actively granting consent.
+    // Older sessions predate the decided flag. A later preference timestamp means a saved choice.
+    const saved =
+      s.consent.decided ??
+      (s.consent.analytics || s.consent.at !== s.firstSeen);
+    const enabled = measurement?.enabled ?? false;
+    const preferences = measurement?.blocked
+      ? {
+          analytics: false,
+          meta: false,
+          decided: true,
+          version: "browser-opt-out",
+          at,
+        }
+      : saved
+        ? s.consent
+        : {
+            analytics: enabled,
+            meta: enabled,
+            decided: false,
+            version: "tracking-2",
+            at,
+          };
+    const attrs = preferences.analytics ? attribution(params) : {};
     const click =
-      s.consent.meta &&
+      preferences.meta &&
       typeof params.fbclid === "string" &&
       /^[\w-]{1,370}$/.test(params.fbclid)
         ? params.fbclid
@@ -88,12 +124,26 @@ export async function openSession(
       ...s,
       internal: s.internal || internal,
       lastSeen: at,
-      fbc:
-        click && !s.fbc?.endsWith(`.${click}`)
+      consent: preferences,
+      userAgent: preferences.meta
+        ? (measurement?.userAgent?.slice(0, 500) ?? s.userAgent)
+        : undefined,
+      fbp: preferences.meta
+        ? (measurement?.fbp?.slice(0, 200) ?? s.fbp)
+        : undefined,
+      fbc: !preferences.meta
+        ? undefined
+        : click && !s.fbc?.endsWith(`.${click}`)
           ? `fb.1.${Date.now()}.${click}`
           : s.fbc,
-      firstTouch: Object.keys(s.firstTouch).length ? s.firstTouch : attrs,
-      lastTouch: Object.keys(attrs).length ? attrs : s.lastTouch,
+      firstTouch:
+        preferences.analytics && Object.keys(s.firstTouch).length
+          ? s.firstTouch
+          : attrs,
+      lastTouch:
+        preferences.analytics && !Object.keys(attrs).length
+          ? s.lastTouch
+          : attrs,
     };
   });
   const config = await settings();
@@ -166,7 +216,7 @@ export async function consent(
       decided: true,
       analytics: input.analytics,
       meta: input.analytics && input.meta,
-      version: "tracking-1",
+      version: "tracking-2",
       at,
     },
     firstTouch: input.analytics
@@ -189,7 +239,7 @@ export async function consent(
     kind: "tracking",
     language:
       "Optional first-party analytics and separately optional Meta advertising measurement.",
-    version: "tracking-1",
+    version: "tracking-2",
     at,
     granted: updated.consent.analytics,
   });
@@ -528,7 +578,7 @@ export async function requestSMS(
       language: updatesOnly
         ? `${updatesConsent} ${updatesDisclosure}`
         : `${consentText} ${disclosure}`,
-      version: consentVersion,
+      version: updatesOnly ? updatesVersion : consentVersion,
       at: now(),
       granted: true,
     });

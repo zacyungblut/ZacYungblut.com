@@ -40,6 +40,19 @@ const base = z.object({
   songId: z.string().max(100).optional(),
   slug: z.string().max(100).optional(),
 });
+// Default only in the selected opt-out regions. Use hosting metadata, never URL parameters.
+function measurementDefaults(request: Request) {
+  const blocked =
+    request.headers.get("sec-gpc") === "1" ||
+    request.headers.get("dnt") === "1";
+  const country = request.headers.get("x-vercel-ip-country");
+  const region = request.headers.get("x-vercel-ip-country-region");
+  const enabled =
+    (mockMode() && !country) ||
+    country === "US" ||
+    (country === "CA" && !!region && region !== "QC");
+  return { blocked, enabled: enabled && !blocked };
+}
 export async function POST(request: Request) {
   try {
     await guard(request);
@@ -74,6 +87,8 @@ export async function POST(request: Request) {
         admin && variants.includes(qa as (typeof variants)[number])
           ? (qa as (typeof variants)[number])
           : undefined;
+      const defaults = measurementDefaults(request);
+      const fbp = (await cookies()).get("_fbp")?.value;
       const result = await openSession(
         id,
         song,
@@ -81,6 +96,11 @@ export async function POST(request: Request) {
         z.record(z.string(), z.unknown()).parse(input.params ?? {}),
         force,
         ask,
+        {
+          ...defaults,
+          userAgent: request.headers.get("user-agent") ?? undefined,
+          fbp: fbp && /^fb\.\d+\.\d+\.[\w-]+$/.test(fbp) ? fbp : undefined,
+        },
       );
       const cfg = await settings();
       return json({
@@ -88,6 +108,7 @@ export async function POST(request: Request) {
         emailSubmitted: !!result.acquisition.encryptedEmail,
         seconds: result.acquisition.seconds,
         consent: result.session.consent,
+        privacySignal: defaults.blocked,
         events: result.events,
         mock: mockMode(),
         smsAvailable: smsAvailable(song),
@@ -119,6 +140,14 @@ export async function POST(request: Request) {
               .optional(),
           })
           .parse(input);
+        if (
+          measurementDefaults(request).blocked &&
+          (data.analytics || data.meta)
+        )
+          return json(
+            { error: "Your browser has requested tracking be turned off." },
+            400,
+          );
         const result = await consent(ctx.session, ctx.song, {
           ...data,
           userAgent: request.headers.get("user-agent") ?? undefined,

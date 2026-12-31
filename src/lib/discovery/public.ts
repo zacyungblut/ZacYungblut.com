@@ -117,9 +117,10 @@ export function parseAsk(value: unknown): Ask | undefined {
 }
 export const feedbackModes = ["optional", "required", "off"] as const;
 export type FeedbackMode = (typeof feedbackModes)[number];
-export const updatesConsent = "Text me when Zac Yungblut releases a new song.";
+export const updatesConsent = "Sign me up for release texts";
+export const updatesVersion = "music-updates-submit-v2";
 export const updatesDisclosure =
-  "Up to 4 texts/month. Message and data rates may apply. Reply STOP to unsubscribe or HELP for help. No purchase required.";
+  "By signing up, you agree to get up to 4 new release texts per month from Zac Yungblut. Message and data rates may apply. Reply STOP to unsubscribe or HELP for help. No purchase required.";
 export const consentText = "Also text me when Zac Yungblut releases new music.";
 export const consentVersion = "music-sms-2026-10-v1";
 export const disclosure =
