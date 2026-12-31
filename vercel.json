@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/refresh-fan-stats",
       "schedule": "0 5 * * *"
+    },
+    {
+      "path": "/api/discovery/cron",
+      "schedule": "0 6 * * *"
     }
   ]
 }

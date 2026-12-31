@@ -10,7 +10,7 @@ const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
 // not just this page.
 export const supabase = createClient(
   supabaseUrl || "https://placeholder.supabase.co",
-  supabaseAnonKey || "placeholder-anon-key"
+  supabaseAnonKey || "placeholder-anon-key",
 );
 
 export type LyricLine = { t: number; text: string };
@@ -34,7 +34,12 @@ export type FeedSong = {
  * includes `audio_url` — this is what lets the website stream the catalog
  * directly, no app install required. */
 export async function getSong(id: string): Promise<FeedSong | null> {
-  const { data } = await supabase.from("songs_feed_public").select("*").eq("id", id).maybeSingle();
+  if (!supabaseUrl || !supabaseAnonKey) return null;
+  const { data } = await supabase
+    .from("songs_feed_public")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
   return data;
 }
 
@@ -42,6 +47,7 @@ export async function getSong(id: string): Promise<FeedSong | null> {
  * historical plays on the /stats page, including songs that have since been
  * released and dropped off the active Feed. */
 export async function getAllSongsForLookup(): Promise<FeedSong[]> {
+  if (!supabaseUrl || !supabaseAnonKey) return [];
   const { data, error } = await supabase.from("songs_feed_public").select("*");
   if (error) {
     console.error(error);
@@ -63,6 +69,7 @@ export async function getSongBySlug(slug: string): Promise<FeedSong | null> {
  * website's Feed. Retired songs are already out on Spotify/Apple, so they're
  * left off this list the same way they're left off the app's Feed tab. */
 export async function getFeedSongs(): Promise<FeedSong[]> {
+  if (!supabaseUrl || !supabaseAnonKey) return [];
   const { data, error } = await supabase
     .from("songs_feed_public")
     .select("*")
