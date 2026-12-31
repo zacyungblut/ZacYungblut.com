@@ -19,7 +19,7 @@ import {
 import { flushProviders } from "@/lib/discovery/providers";
 import { isAdminAuthed } from "@/lib/admin-auth";
 import { rateLimit } from "@/lib/discovery/store";
-import { digest, mockMode, now } from "@/lib/discovery/config";
+import { browserPixelId, digest, mockMode, now } from "@/lib/discovery/config";
 import { parseAsk } from "@/lib/discovery/public";
 import { flow, variants } from "@/lib/discovery/model";
 import { emit, settings } from "@/lib/discovery/events";
@@ -112,12 +112,7 @@ export async function POST(request: Request) {
         events: result.events,
         mock: mockMode(),
         smsAvailable: smsAvailable(song),
-        pixel:
-          process.env.META_FORWARDING_ENABLED === "true" &&
-          !mockMode() &&
-          !result.session.internal
-            ? process.env.META_PIXEL_ID
-            : null,
+        pixel: result.session.internal ? null : browserPixelId(),
         forwardEvents: cfg.forwardEvents,
         serverTime: now(),
       });

@@ -11,6 +11,15 @@ import dayjs from "dayjs";
 export const mockMode = () =>
   process.env.DISCOVERY_MODE === "mock" &&
   process.env.NODE_ENV !== "production";
+// Full forwarding has historically enabled both the Pixel and server events.
+export function browserPixelId() {
+  if (mockMode()) return null;
+  const enabled =
+    process.env.META_PIXEL_ENABLED === "true" ||
+    process.env.META_FORWARDING_ENABLED === "true";
+  const id = process.env.META_PIXEL_ID;
+  return enabled && id && /^\d+$/.test(id) ? id : null;
+}
 export const now = () => dayjs().toISOString();
 export const later = (seconds: number) =>
   dayjs().add(seconds, "second").toISOString();
