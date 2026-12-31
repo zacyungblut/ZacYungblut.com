@@ -50,6 +50,18 @@ declare global {
     _fbq?: Pixel;
   }
 }
+let pixelLoad: Promise<boolean> | undefined;
+const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+// The streaming form unloads this document. Give a new FanIntent time to leave
+// the Pixel queue, but never make opening the song depend on a third party.
+function waitForFanIntent() {
+  const ready = pixelLoad ?? Promise.resolve(true);
+  return Promise.race([
+    ready.then((loaded) => (loaded ? delay(120) : undefined)),
+    delay(600),
+  ]);
+}
 const stamp = (value: number) => {
   const n = Number.isFinite(value) ? value : 0;
   return `${Math.floor(n / 60)}:${Math.floor(n % 60)
@@ -130,6 +142,10 @@ export function Funnel({
         const script = document.createElement("script");
         script.async = true;
         script.src = "https://connect.facebook.net/en_US/fbevents.js";
+        pixelLoad = new Promise((resolve) => {
+          script.onload = () => resolve(true);
+          script.onerror = () => resolve(false);
+        });
         document.head.appendChild(script);
         fbq("consent", "grant");
         // Send only the events chosen here, not automatic button and page capture.
@@ -137,6 +153,7 @@ export function Funnel({
         fbq("init", state.pixel);
       }
       window.fbq("consent", "grant");
+      let fanIntent = false;
       for (const e of events)
         if (!seen.current.has(e.id) && state.forwardEvents.includes(e.name)) {
           seen.current.add(e.id);
@@ -146,7 +163,9 @@ export function Funnel({
             e.data,
             { eventID: e.id },
           );
+          if (e.name === "FanIntent") fanIntent = true;
         }
+      if (fanIntent) return waitForFanIntent();
     },
     [trackingToken],
   );
@@ -159,7 +178,14 @@ export function Funnel({
       });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error ?? "Please try again.");
-      if (action !== "consent") sendPixel(result.events ?? []);
+      // Open and consent use the preferences returned by that request.
+      if (action !== "consent" && action !== "open") {
+        try {
+          await sendPixel(result.events ?? []);
+        } catch {
+          // Measurement failures must not block a saved response or redirect.
+        }
+      }
       return result;
     },
     [song.id, ask, sendPixel],

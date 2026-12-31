@@ -79,6 +79,8 @@ Use **FanIntent** as the website custom conversion for explicit interest. Confir
 
 The dashboard groups acquisitions by their first prompt and excludes those overrides from the default experiment comparison. Conversion payloads carry the prompt used at submission in `ask`. Campaign attribution in the acquisition report follows the original acquisition. A public prompt cannot force QA, change the threshold, enable tracking, or pick a redirect URL.
 
+The Meta custom conversion `FanIntent` (ID `29935160856141044`) matches `fan_signal` exactly equal to `FanIntent` on Zac’s Pixel. The “All URL traffic” source is filtered by this event parameter. Never add it to a landing page view or read it from the URL. Only the server-qualified event includes this matching parameter in the browser and server payloads. The browser briefly waits for Pixel dispatch before the streaming redirect, with a 600 ms limit. A queued browser event does not establish receipt by Meta. Check the event and conversion status in Events Manager before optimizing a campaign.
+
 Email unlocks store encrypted addresses on the acquisition and are removed with browser history. Phone unlocks use encrypted contacts. Neither grants marketing permission. Submitting **Sign me up for release texts** records permission for future announcements without sending a song text. Skipping leaves the number unsubmitted, even if the field is filled. No automatic release broadcasts are implemented.
 
 ### Rating → HighRating
