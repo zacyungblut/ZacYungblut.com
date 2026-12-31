@@ -1,12 +1,17 @@
 "use client";
+import Link from "next/link";
 import Image from "next/image";
 import { usePlayer } from "@/lib/player-context";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Song, Preferences } from "@/lib/discovery/model";
+import type { PublicSong, Preferences } from "@/lib/discovery/model";
 import {
   consentText,
   disclosure,
+  isRating,
+  updatesConsent,
+  updatesDisclosure,
   type Arm,
+  type Ask,
   type Question,
 } from "@/lib/discovery/public";
 import { CamoPlayPauseIcon } from "@/components/icons";
@@ -14,11 +19,16 @@ import { Button, Field, Note, PlatformMark } from "./ui";
 import "./discovery.css";
 
 type PublicEvent = { id: string; name: string; data: Record<string, unknown> };
+type Platform = PublicSong["platforms"][number];
+const service = { spotify: "Spotify", apple: "Apple Music" };
 type Boot = {
+  emailRequired: boolean;
+  emailSubmitted: boolean;
+  phone: boolean;
   question: Question | null;
   phoneStep: Arm["phone"];
   answer?: string;
-  seconds: number;
+
   consent: Preferences;
   events: PublicEvent[];
   mock: boolean;
@@ -47,16 +57,19 @@ const stamp = (value: number) => {
 };
 export function Funnel({
   song,
+  ask,
   trackingToken,
 }: {
-  song: Song;
+  song: PublicSong;
+  ask?: Ask;
   trackingToken?: string;
 }) {
   const existingPlayer = usePlayer();
   const [boot, setBoot] = useState<Boot | null>(null);
-  const [step, setStep] = useState<"listen" | "question" | "phone" | "links">(
-    trackingToken ? "links" : "listen",
-  );
+  const [platform, setPlatform] = useState<Platform | null>(null);
+  const selected = useRef<HTMLButtonElement | null>(null);
+  const [email, setEmail] = useState("");
+  const [originalArt, setOriginalArt] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(30);
@@ -67,12 +80,30 @@ export function Funnel({
   const [marketing, setMarketing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [previewError, setPreviewError] = useState("");
   const [privacy, setPrivacy] = useState(false);
   const [analyticsChoice, setAnalyticsChoice] = useState(false);
   const [metaChoice, setMetaChoice] = useState(false);
   const ready = Boolean(boot);
-  const story = useRef<HTMLElement>(null);
+  const question = !trackingToken && !boot?.answer ? boot?.question : null;
+  const emailGate =
+    !trackingToken && boot?.emailRequired && !boot.emailSubmitted;
+  const updatesOnly = boot?.phoneStep === "updates";
+  const captureOnly = boot?.phoneStep === "capture";
+  const phoneGate =
+    !trackingToken &&
+    boot &&
+    !boot.phone &&
+    boot.phoneStep !== "off" &&
+    (captureOnly || updatesOnly || boot.smsAvailable);
+  const step = question
+    ? "question"
+    : emailGate
+      ? "email"
+      : phoneGate
+        ? "phone"
+        : null;
+  const destination = platform && service[platform];
   const audio = useRef<HTMLAudioElement>(null);
   const epoch = useRef("");
   const seq = useRef(0);
@@ -123,14 +154,14 @@ export function Funnel({
       const res = await fetch("/api/discovery", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, songId: song.id, ...data }),
+        body: JSON.stringify({ action, songId: song.id, ask, ...data }),
       });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error ?? "Please try again.");
       if (action !== "consent") sendPixel(result.events ?? []);
       return result;
     },
-    [song.id, sendPixel],
+    [song.id, ask, sendPixel],
   );
   useEffect(() => {
     let live = true;
@@ -142,9 +173,6 @@ export function Funnel({
         if (!live) return;
         bootRef.current = result;
         setBoot(result);
-        setAnswer(
-          result.question?.options.includes(result.answer) ? result.answer : "",
-        );
         sendPixel(result.events, result);
       })
       .catch((e) => {
@@ -159,48 +187,8 @@ export function Funnel({
       api("visit", { token: trackingToken }).catch(() => {});
   }, [ready, boot?.consent.analytics, trackingToken, api]); // visits deduplicate server-side
   useEffect(() => {
-    if (step !== "listen" && !trackingToken) {
-      const heading = story.current?.querySelector("h2");
-      heading?.setAttribute("tabindex", "-1");
-      heading?.focus({ preventScroll: true });
-      story.current?.scrollIntoView({
-        block: "start",
-        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "instant"
-          : "smooth",
-      });
-    }
-  }, [step, trackingToken]);
-  useEffect(() => {
-    if (!privacy) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPrivacy(false);
-      if (e.key !== "Tab") return;
-      const nodes = [
-        ...document.querySelectorAll<HTMLElement>(
-          ".privacy-dialog button:not(:disabled), .privacy-dialog input:not(:disabled), .privacy-dialog a",
-        ),
-      ];
-      const first = nodes[0],
-        last = nodes[nodes.length - 1];
-      if (
-        e.shiftKey &&
-        (document.activeElement === first ||
-          document.activeElement?.id === "privacy-title")
-      ) {
-        e.preventDefault();
-        last?.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first?.focus();
-      }
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [privacy]);
-  useEffect(() => {
-    if (ready && step === "phone") api("phoneShown").catch(() => {});
-  }, [step, ready, boot?.consent.analytics, api]);
+    if (platform && step === "phone") api("phoneShown").catch(() => {});
+  }, [step, platform, boot?.consent.analytics, api]);
   useEffect(() => {
     const hide = () => {
       if (document.hidden) audio.current?.pause();
@@ -229,7 +217,7 @@ export function Funnel({
   const play = async () => {
     const el = audio.current;
     if (!el) return;
-    setError("");
+    setPreviewError("");
     if (!el.paused) {
       el.pause();
       void beat(true);
@@ -245,60 +233,45 @@ export function Funnel({
       await el.play();
       void beat(true);
     } catch {
-      setError(
-        "The preview couldn't start. Try again, or continue to the song links.",
-      );
+      setPreviewError("Couldn’t play the preview. Try again.");
     }
   };
-  const restart = () => {
-    const el = audio.current;
-    if (!el) return;
-    el.pause();
-    el.currentTime = 0;
-    epoch.current = "";
-    setPosition(0);
-    void play();
-  };
-  const showPhone = boot?.smsAvailable && boot.phoneStep !== "off";
-  const continueFromListen = () => {
+  const openService = () => {
     audio.current?.pause();
     setError("");
-    setStep(boot?.question ? "question" : showPhone ? "phone" : "links");
+    // Submit the chosen platform through the native 303 redirect, including after a gate.
+    selected.current?.form?.requestSubmit(selected.current);
+    setPlatform(null);
   };
-  const submitAnswer = async () => {
+  const submitGate = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!boot || busy) return;
     setBusy(true);
     setError("");
     try {
-      await api("feedback", { answer, text: feedback });
-      setStep(showPhone ? "phone" : "links");
+      if (question) {
+        await api("feedback", { answer, text: feedback });
+        setBoot({ ...boot, answer });
+        if (phoneGate || emailGate) return;
+      } else if (emailGate) {
+        await api("email", { email });
+        setBoot({ ...boot, emailSubmitted: true });
+        setEmail("");
+      } else if (phoneGate) {
+        const website = new FormData(event.currentTarget).get("website");
+        await api("phone", {
+          phone: phone.trim().startsWith("+")
+            ? phone.trim()
+            : `${country}${phone}`,
+          marketing: !captureOnly && marketing,
+          website,
+        });
+        setBoot({ ...boot, phone: true });
+        setPhone("");
+      }
+      if (platform) openService();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const submitPhone = async (form: React.FormEvent<HTMLFormElement>) => {
-    form.preventDefault();
-    setBusy(true);
-    setError("");
-    const website = new FormData(form.currentTarget).get("website");
-    try {
-      const result = await api("phone", {
-        phone: phone.startsWith("+") ? phone : `${country}${phone}`,
-        marketing,
-        website,
-      });
-      setNotice(
-        result.status === "failed" || result.status === "blocked"
-          ? "The text couldn't be sent. You can listen below."
-          : boot?.mock
-            ? "Development mode · text simulated. No message was sent."
-            : "Your text is queued. You can also listen right here.",
-      );
-      setStep("links");
-    } catch (e) {
-      setError((e as Error).message);
-      setNotice("Text not sent. The music is still here for you.");
     } finally {
       setBusy(false);
     }
@@ -313,11 +286,13 @@ export function Funnel({
           .split("; ")
           .find((c) => c.startsWith(`${name}=`))
           ?.slice(name.length + 1);
+      const existingClick = meta ? cookie("_fbc") : undefined;
       const fbc =
-        cookie("_fbc") ||
-        (typeof params.fbclid === "string" && /^[\w-]+$/.test(params.fbclid)
+        meta &&
+        /^[\w-]{1,370}$/.test(params.fbclid ?? "") &&
+        !existingClick?.endsWith(`.${params.fbclid}`)
           ? `fb.1.${Date.now()}.${params.fbclid}`
-          : undefined);
+          : existingClick;
       const result = await api("consent", {
         analytics,
         meta,
@@ -340,546 +315,516 @@ export function Funnel({
       setBusy(false);
     }
   };
-  const question = boot?.question;
-  const stepNumber =
-    step === "listen"
-      ? "01"
-      : step === "question"
-        ? "02"
-        : step === "phone"
-          ? boot?.question
-            ? "03"
-            : "02"
-          : "∞";
-  return (
-    <main className="discovery-shell">
-      <header className="discovery-mast">
-        <a href="https://zacyungblut.com" aria-label="Zac Yungblut home">
-          ZAC YUNGBLUT<span>INDEPENDENT MUSIC · CANADA</span>
-        </a>
-        <span className="field-note">
-          <i /> A SONG, JUST FOR A MOMENT.
-        </span>
-      </header>
-      <div className="discovery-grid">
-        <section
-          className="record-side"
-          aria-label={`${song.title} artwork and preview`}
-        >
-          <div className="mobile-release-title">
-            <p className="eyebrow">A SONG BY ZAC YUNGBLUT</p>
-            <h1>
-              {song.title}
-              <span>.</span>
-            </h1>
+  const source = song.artwork || "/images/huntsafe-cover.jpg";
+  // Both images share one cover-sized request, even for multi-megabyte uploads.
+  const artwork =
+    !originalArt &&
+    source.startsWith(
+      "https://pwstrmgpjqxypiwzmnzm.supabase.co/storage/v1/object/public/",
+    ) &&
+    !source.includes("?")
+      ? source.replace("/object/public/", "/render/image/public/") +
+        "?width=600&quality=85"
+      : source;
+  const previewLabel = playing ? "Pause preview" : "Play preview";
+  const rating = question && isRating(question.type);
+  const contactNext = platform && (emailGate || phoneGate);
+  const gate = (
+    <form onSubmit={submitGate} className="song-gate" key={step}>
+      {question ? (
+        <>
+          <h2 id="gate-title">{question.wording}</h2>
+          {song.preview && platform && (
+            <Button type="button" variant="quiet" onClick={play}>
+              <CamoPlayPauseIcon
+                className="song-glyph"
+                playing={playing}
+                size={20}
+              />{" "}
+              {previewLabel}
+            </Button>
+          )}
+          <div
+            className={rating ? "rating-grid" : "answer-grid"}
+            role="group"
+            aria-labelledby="gate-title"
+          >
+            {question.options.map((option) => (
+              <Button
+                key={option}
+                type="button"
+                variant="choice"
+                aria-pressed={answer === option}
+                disabled={busy}
+                onClick={() => setAnswer(option)}
+              >
+                {option}
+              </Button>
+            ))}
           </div>
-          <div className="record-art">
-            {/* Existing first-party album art; no third-party image request. */}
-            <Image
-              src={song.artwork || "/images/huntsafe-cover.jpg"}
-              alt={`${song.title} — ${song.demo ? "development placeholder artwork" : "cover artwork"}`}
-              fill
-              sizes="(max-width: 760px) 270px, (max-width: 1200px) 45vw, 530px"
-              unoptimized={Boolean(
-                song.artwork && !song.artwork.startsWith("/"),
-              )}
-              priority
+          {rating && (
+            <div className="rating-scale">
+              <span>
+                {question.type === "likelihood" ? "Unlikely" : "Not for me"}
+              </span>
+              <span>
+                {question.type === "likelihood" ? "Very likely" : "Love it"}
+              </span>
+            </div>
+          )}
+          {song.feedback === "required" ? (
+            <Field label="What stood out to you?">
+              <textarea
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+                maxLength={2000}
+                required
+                rows={2}
+              />
+            </Field>
+          ) : (
+            song.feedback !== "off" && (
+              <details>
+                <summary>Add a comment (optional)</summary>
+                <textarea
+                  aria-label="Comment"
+                  value={feedback}
+                  onChange={(e) => setFeedback(e.target.value)}
+                  maxLength={2000}
+                  rows={2}
+                />
+              </details>
+            )
+          )}
+          <Button
+            type="submit"
+            disabled={
+              busy ||
+              !answer ||
+              (song.feedback === "required" && !feedback.trim())
+            }
+          >
+            {busy
+              ? "Saving…"
+              : !platform
+                ? "Submit"
+                : contactNext
+                  ? "Continue"
+                  : `Continue to ${destination}`}
+          </Button>
+        </>
+      ) : emailGate ? (
+        <>
+          <h2 id="gate-title">
+            Enter your email to unlock the {destination} link
+          </h2>
+          <Field label="Email address">
+            <input
+              required
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              maxLength={254}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
             />
-            <span className="record-tag">Z.Y. / FIELD RECORDINGS</span>
-            <span className="record-corner">
-              {song.releaseDate || "SIDE A"}
-            </span>
-          </div>
-          <div className="player-strip">
-            <button
-              className="play-toggle"
-              onClick={play}
-              disabled={!song.preview || !boot}
-              aria-label={playing ? "Pause preview" : "Play preview"}
-            >
-              <CamoPlayPauseIcon playing={playing} size={28} />
-            </button>
-            <div className="player-track">
-              <div className="player-caption">
-                <span>{playing ? "YOU'RE LISTENING" : "A LITTLE PREVIEW"}</span>
-                <span>
-                  {stamp(position)} / {stamp(duration)}
-                </span>
-              </div>
-              <label className="sr-only" htmlFor="preview-seek">
-                Preview position
-              </label>
+          </Field>
+          <p className="disclosure">
+            We’ll save your email for this song. You won’t be added to a mailing
+            list. <Link href="/privacy/music">Privacy</Link>
+          </p>
+          <Button type="submit" disabled={busy}>
+            {busy ? "Saving…" : `Continue to ${destination}`}
+          </Button>
+        </>
+      ) : (
+        <>
+          <h2 id="gate-title">
+            {updatesOnly
+              ? "Want a text when Zac releases a new song?"
+              : captureOnly || boot?.phoneStep === "required"
+                ? `Enter your number to unlock the ${destination} link`
+                : "Want a link to this song by text?"}
+          </h2>
+          <Field label="Mobile number">
+            <div className="phone-row">
+              <select
+                aria-label="Country calling code"
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+              >
+                <option value="+1">CA / US +1</option>
+                <option value="+44">UK +44</option>
+                <option value="+61">AU +61</option>
+                <option value="+64">NZ +64</option>
+                <option value="+353">IE +353</option>
+                <option value="+49">DE +49</option>
+                <option value="+33">FR +33</option>
+                <option value="">Other</option>
+              </select>
               <input
-                id="preview-seek"
-                className="preview-seek"
-                type="range"
-                min="0"
-                max={duration || 30}
-                step="0.1"
-                value={position}
-                onChange={(e) => {
-                  if (audio.current)
-                    audio.current.currentTime = Number(e.target.value);
-                  setPosition(Number(e.target.value));
-                }}
+                required
+                type="tel"
+                autoComplete="tel"
+                inputMode="tel"
+                maxLength={40}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder={
+                  country ? "Phone number" : "+ country code & number"
+                }
+                aria-label="International phone number"
               />
             </div>
-            <button
-              className="replay"
-              aria-label="Replay preview"
-              onClick={restart}
+          </Field>
+          <input
+            className="honey"
+            name="website"
+            tabIndex={-1}
+            autoComplete="off"
+            aria-hidden="true"
+          />
+          {!captureOnly && (
+            <label className="consent-check">
+              <input
+                type="checkbox"
+                checked={marketing}
+                required={updatesOnly}
+                onChange={(e) => setMarketing(e.target.checked)}
+              />
+              <span>{updatesOnly ? updatesConsent : consentText}</span>
+            </label>
+          )}
+          <p className="disclosure">
+            {captureOnly
+              ? "We’ll save your number for this song. This won’t sign you up for texts."
+              : updatesOnly
+                ? updatesDisclosure
+                : disclosure}{" "}
+            <Link href="/privacy/music">Privacy</Link> ·{" "}
+            <Link href="/terms">Terms</Link>
+          </p>
+          {boot?.mock && !captureOnly && (
+            <Note>Preview mode. No text will be sent.</Note>
+          )}
+          <Button type="submit" disabled={busy}>
+            {busy
+              ? "Saving…"
+              : captureOnly
+                ? `Continue to ${destination}`
+                : updatesOnly
+                  ? "Sign up and continue"
+                  : "Text me the song"}
+          </Button>
+          {platform && !captureOnly && boot?.phoneStep !== "required" && (
+            <Button
+              type="button"
+              variant="quiet"
+              className="skip"
+              disabled={busy}
+              onClick={() => openService()}
             >
-              ↺
-            </button>
-          </div>
-          {song.preview && (
-            <audio
-              ref={audio}
-              src={song.preview}
-              preload="metadata"
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onTimeUpdate={() => {
-                setPosition(audio.current?.currentTime ?? 0);
-                void beat();
-              }}
-              onEnded={() => {
-                setPlaying(false);
-                void beat(true, true);
-              }}
-              onLoadedMetadata={() => {
-                const n = audio.current?.duration;
-                if (n && Number.isFinite(n)) setDuration(n);
-              }}
-              onDurationChange={() => {
-                const n = audio.current?.duration;
-                if (n && Number.isFinite(n)) setDuration(n);
-              }}
-              onError={() =>
-                setError(
-                  "Preview unavailable. You can still continue to the song.",
-                )
-              }
-            />
+              Just take me to {destination}
+            </Button>
           )}
-          <div className="art-caption">
-            <span>HEADPHONES RECOMMENDED</span>
-            <span>NO AUTOPLAY. TAKE YOUR TIME.</span>
-          </div>
-          {song.demo && (
-            <Note>
-              Development song · existing artwork and a synthetic audio test
-              tone. Replace both in the song editor. Streaming links are
-              intentionally unset.
-            </Note>
-          )}
-        </section>
-        <section
-          ref={story}
-          data-step={step}
-          className="story-side"
-          aria-live="polite"
-        >
-          <div className="step-label">
-            <span>THE FIRST LISTEN</span>
-            <span>{stepNumber} / YOUR OWN PACE</span>
-          </div>
-          <div className="story-content" key={step}>
-            {step === "listen" && (
-              <>
-                <p className="eyebrow">
-                  {song.status === "released"
-                    ? "OUT IN THE WORLD"
-                    : "FROM ME TO YOU"}
-                </p>
-                <h1>
-                  {song.title}
-                  <span>.</span>
-                </h1>
-                <p className="song-by">A SONG BY ZAC YUNGBLUT</p>
-                <div className="small-rule" />
-                <h2 className="song-headline">{song.headline}</h2>
-                <p className="story-copy">{song.copy}</p>
-                <Button onClick={continueFromListen} disabled={!boot}>
-                  I&apos;ve had a listen <span>↗</span>
-                </Button>
-                <p className="quiet">
-                  Give it a moment. Then tell me what you think.
-                </p>
-              </>
-            )}
-            {step === "question" && question && (
-              <>
-                <p className="eyebrow">NO RIGHT ANSWER HERE</p>
-                <h2 className="question-heading">{question.wording}</h2>
-                <p className="story-copy">
-                  {question.type === "predicted"
-                    ? "Be honest. Think about the full song over the next week."
-                    : "Be honest. You get the song either way."}
-                </p>
-                {song.preview && (
-                  <button
-                    className="text-button"
-                    onClick={playing ? play : restart}
-                  >
-                    {playing
-                      ? `Pause · ${stamp(position)} / ${stamp(duration)}`
-                      : "↺ Hear it again before you answer"}
-                  </button>
-                )}
-                {question.type === "rating" ? (
-                  <>
-                    <div
-                      className="rating-grid"
-                      role="group"
-                      aria-label={`${question.wording} 1 is not for me, 10 is love it.`}
-                    >
-                      {question.options.map((option) => (
-                        <button
-                          key={option}
-                          className={`answer-option ${answer === option ? "selected" : ""}`}
-                          aria-pressed={answer === option}
-                          onClick={() => setAnswer(option)}
-                        >
-                          {option}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="rating-scale" aria-hidden="true">
-                      <span>Not for me</span>
-                      <span>Love it</span>
-                    </p>
-                  </>
-                ) : (
-                  <div
-                    className="answer-grid"
-                    role="group"
-                    aria-label={question.wording}
-                  >
-                    {question.options.map((option, i) => (
-                      <button
-                        key={option}
-                        className={`answer-option ${answer === option ? "selected" : ""}`}
-                        aria-pressed={answer === option}
-                        onClick={() => setAnswer(option)}
-                      >
-                        <span className="answer-index">0{i + 1}</span>
-                        {option}
-                        <span>{answer === option ? "●" : "○"}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {song.feedback !== "off" && (
-                  <Field
-                    label={
-                      song.feedback === "required"
-                        ? "Describe the song in a word or more"
-                        : "Any thoughts on the song? (optional)"
-                    }
-                  >
-                    <textarea
-                      value={feedback}
-                      onChange={(e) => setFeedback(e.target.value)}
-                      maxLength={2000}
-                      required={song.feedback === "required"}
-                      placeholder="Favorite lyric, what it reminds you of, anything…"
-                      rows={2}
-                    />
-                  </Field>
-                )}
-                <Button
-                  disabled={
-                    !answer ||
-                    busy ||
-                    (song.feedback === "required" && !feedback.trim())
-                  }
-                  onClick={submitAnswer}
-                >
-                  {busy ? "Saving…" : "Keep going"}
-                  <span>↗</span>
-                </Button>
-              </>
-            )}
-            {step === "phone" && (
-              <>
-                <p className="eyebrow">KEEP THE SONG CLOSE</p>
-                <h2 className="question-heading">
-                  Want the full song sent to your phone?
-                </h2>
-                <p className="story-copy">
-                  We&apos;ll text you{" "}
-                  {song.spotify && !song.apple
-                    ? "the Spotify link"
-                    : song.apple && !song.spotify
-                      ? "the Apple Music link"
-                      : "the Spotify and Apple Music links"}
-                  , along with the artist&apos;s name.
-                </p>
-                <form onSubmit={submitPhone}>
-                  <Field label="Your phone number">
-                    <div className="phone-row">
-                      <select
-                        aria-label="Country calling code"
-                        value={country}
-                        onChange={(e) => setCountry(e.target.value)}
-                      >
-                        <option value="+1">CA / US +1</option>
-                        <option value="+44">UK +44</option>
-                        <option value="+61">AU +61</option>
-                        <option value="+64">NZ +64</option>
-                        <option value="+353">IE +353</option>
-                        <option value="+49">DE +49</option>
-                        <option value="+33">FR +33</option>
-                        <option value="+other">Other</option>
-                      </select>
-                      <input
-                        required
-                        type="tel"
-                        autoComplete="tel"
-                        inputMode="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder={
-                          country === "+other"
-                            ? "+ country code & number"
-                            : "Your number"
-                        }
-                        aria-label="International phone number"
-                      />
-                    </div>
-                  </Field>
-                  <input
-                    className="honey"
-                    name="website"
-                    tabIndex={-1}
-                    autoComplete="off"
-                    aria-hidden="true"
-                  />
-                  <label className="consent-check">
-                    <input
-                      type="checkbox"
-                      checked={marketing}
-                      onChange={(e) => setMarketing(e.target.checked)}
-                    />
-                    <span>{consentText}</span>
-                  </label>
-                  <p className="disclosure">
-                    {disclosure} <a href="/privacy/music">Privacy</a> ·{" "}
-                    <a href="/terms">Terms</a>
-                  </p>
-                  <Button type="submit" disabled={busy}>
-                    {busy ? "Requesting your text…" : "Text me the song"}
-                    <span>↗</span>
-                  </Button>
-                </form>
-                {(boot?.phoneStep !== "required" ||
-                  /unavailable/i.test(error)) && (
-                  <button
-                    className="text-button skip"
-                    onClick={() => {
-                      setError("");
-                      setStep("links");
-                    }}
-                  >
-                    Skip — listen now ↗
-                  </button>
-                )}
-                <p className="quiet">Release updates are always optional.</p>
-              </>
-            )}
-            {step === "links" && (
-              <>
-                <p className="eyebrow">TAKE IT WITH YOU</p>
-                <h2 className="question-heading">
-                  The rest of the song
-                  <br />
-                  <em>is yours to find.</em>
-                </h2>
-                <p className="story-copy">
-                  {song.title} — {song.artist}
-                  <br />
-                  Choose where you like to listen.
-                </p>
-                {notice && <Note>{notice}</Note>}
-                <div className="platform-list">
-                  {(["spotify", "apple"] as const)
-                    .filter((p) => song[p])
-                    .map((platform) => (
-                      <form
-                        action="/api/discovery/stream"
-                        method="POST"
-                        key={platform}
-                      >
-                        <input type="hidden" name="songId" value={song.id} />
-                        <input type="hidden" name="platform" value={platform} />
-                        {trackingToken && (
-                          <input
-                            type="hidden"
-                            name="token"
-                            value={trackingToken}
-                          />
-                        )}
-                        <Button
-                          variant="platform"
-                          type="submit"
-                          disabled={!boot}
-                        >
-                          <PlatformMark platform={platform} />
-                          <span>
-                            {platform === "spotify"
-                              ? "Listen on Spotify"
-                              : "Listen on Apple Music"}
-                          </span>
-                          <span>↗</span>
-                        </Button>
-                      </form>
-                    ))}
-                </div>
-                {!song.spotify && !song.apple && (
-                  <Note>
-                    The full song links aren&apos;t available yet. Come back
-                    soon.
-                    {song.demo
-                      ? " Configure real destinations in Admin → Discovery."
-                      : ""}
-                  </Note>
-                )}
-                <p className="quiet">
-                  Thanks for making a little room for my music.
-                </p>
-              </>
-            )}
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-          </div>
-          <div className="story-foot">
-            <span>MADE WITH FEELING.</span>
-            <span className="hand-note">Thanks for being here, Zac</span>
-          </div>
-        </section>
+        </>
+      )}
+    </form>
+  );
+  const showGate = platform && step;
+  const failure = error && (
+    <p className="form-error" role="alert">
+      {error}
+    </p>
+  );
+  return (
+    <main className="discovery-shell">
+      <div className="song-backdrop" aria-hidden="true">
+        <Image src={artwork} alt="" fill sizes="250px" unoptimized />
       </div>
-      <footer className="discovery-footer">
-        <span>© {new Date().getFullYear()} ZAC YUNGBLUT</span>
-        <div>
-          <a href="/privacy/music">Privacy</a>
-          <a href="/terms">Terms</a>
-          <button
+      <section className="song-links">
+        <div className="song-art">
+          <Image
+            src={artwork}
+            alt={`${song.title} cover`}
+            fill
+            sizes="250px"
+            unoptimized
+            onError={() => setOriginalArt(true)}
+            preload
+          />
+          {song.preview && (
+            <>
+              <Button
+                variant="quiet"
+                className="preview-toggle"
+                onClick={play}
+                disabled={!boot}
+                aria-label={previewLabel}
+              >
+                <CamoPlayPauseIcon
+                  className="song-glyph"
+                  playing={playing}
+                  size={68}
+                />
+              </Button>
+              {(playing || position > 0) && (
+                <div className="song-progress">
+                  <span>{stamp(position)}</span>
+                  <input
+                    aria-label="Preview position"
+                    type="range"
+                    min="0"
+                    max={duration}
+                    step="0.1"
+                    value={position}
+                    onChange={(e) => {
+                      if (audio.current)
+                        audio.current.currentTime = Number(e.target.value);
+                      setPosition(Number(e.target.value));
+                    }}
+                  />
+                  <span>{stamp(duration)}</span>
+                </div>
+              )}
+              <audio
+                ref={audio}
+                src={song.preview}
+                preload="metadata"
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                onTimeUpdate={() => {
+                  setPosition(audio.current?.currentTime ?? 0);
+                  void beat();
+                }}
+                onEnded={() => {
+                  setPlaying(false);
+                  void beat(true, true);
+                }}
+                onDurationChange={(e) => {
+                  const n = e.currentTarget.duration;
+                  if (n && Number.isFinite(n)) setDuration(n);
+                }}
+                onError={() => setPreviewError("Preview unavailable.")}
+              />
+            </>
+          )}
+        </div>
+        <h1>
+          {song.artist} - {song.title}
+        </h1>
+        {song.demo && (
+          <Note>Development example · placeholder artwork and audio</Note>
+        )}
+        {!showGate && previewError && <p role="status">{previewError}</p>}
+        {song.platforms.length ? (
+          <form
+            className="platform-list"
+            action="/api/discovery/stream"
+            method="POST"
+          >
+            <input type="hidden" name="songId" value={song.id} />
+            {ask && <input type="hidden" name="ask" value={ask} />}
+            {trackingToken && (
+              <input type="hidden" name="token" value={trackingToken} />
+            )}
+            {song.platforms.map((key) => (
+              <Button
+                key={key}
+                variant="platform"
+                type="submit"
+                name="platform"
+                value={key}
+                disabled={!boot || (busy && !platform)}
+                aria-label={`Play on ${service[key]}`}
+                onClick={(event) => {
+                  setError("");
+                  if (step) {
+                    event.preventDefault();
+                    selected.current = event.currentTarget;
+                    setPlatform(key);
+                  } else audio.current?.pause();
+                }}
+              >
+                <PlatformMark platform={key} />
+                <CamoPlayPauseIcon
+                  className="song-glyph"
+                  playing={false}
+                  size={24}
+                />
+              </Button>
+            ))}
+          </form>
+        ) : (
+          <>
+            {question
+              ? gate
+              : boot?.answer && <p role="status">Thanks for listening.</p>}
+            <p className="unreleased">Streaming links aren’t available yet.</p>
+          </>
+        )}
+        {!showGate && !privacy && failure}
+        {error && !boot && (
+          <Button variant="quiet" onClick={() => location.reload()}>
+            Try again
+          </Button>
+        )}
+        <footer className="discovery-footer">
+          <Link href="/privacy/music">Privacy</Link> |{" "}
+          <Link href="/terms">Terms</Link> |
+          <Button
+            variant="quiet"
+            disabled={!boot || busy}
             onClick={() => {
               setAnalyticsChoice(boot?.consent.analytics ?? false);
               setMetaChoice(boot?.consent.meta ?? false);
+              setError("");
               setPrivacy(true);
             }}
           >
             Privacy choices
-          </button>
-        </div>
-        <span>LISTEN CLOSE. FEEL SOMETHING.</span>
-      </footer>
-      {boot &&
-        !privacy &&
-        !boot.consent.analytics &&
-        boot.consent.version === "tracking-1" &&
-        !sessionStorage.getItem("musicPrivacyDismissed") && (
+          </Button>
+        </footer>
+        {boot && !boot.consent.analytics && !boot.consent.decided && (
           <aside className="privacy-nudge">
-            <p>
-              A little privacy, by default. Optional measurement helps me learn
-              which songs connect.
-            </p>
-            <button onClick={() => setPrivacy(true)}>Choose preferences</button>
-            <button
-              onClick={() => {
-                sessionStorage.setItem("musicPrivacyDismissed", "1");
-                void savePrivacy(false, false);
-              }}
+            <p>Allow site analytics and Meta ad measurement?</p>
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={() => void savePrivacy(true, true)}
             >
-              Keep optional tracking off
-            </button>
+              Allow both
+            </Button>
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={() => void savePrivacy(false, false)}
+            >
+              No thanks
+            </Button>
           </aside>
         )}
-      {privacy && (
-        <div className="privacy-overlay">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="privacy-title"
-            className="privacy-dialog"
-          >
-            <h2 id="privacy-title" tabIndex={-1} ref={(el) => el?.focus()}>
-              Your listening. Your choice.
-            </h2>
-            <p>
-              Essential cookies keep the song flow and experiment assignment
-              working. These optional choices are off until you enable them.
-            </p>
-            <label className="consent-check">
-              <input
-                type="checkbox"
-                checked={analyticsChoice}
-                onChange={(e) => {
-                  setAnalyticsChoice(e.target.checked);
-                  if (!e.target.checked) setMetaChoice(false);
-                }}
-              />
-              <span>
-                Help Zac understand listening and link engagement with
-                first-party analytics.
-              </span>
-            </label>
-            <label className="consent-check">
-              <input
-                type="checkbox"
-                disabled={!analyticsChoice}
-                checked={metaChoice}
-                onChange={(e) => setMetaChoice(e.target.checked)}
-              />
-              <span>
-                Also share selected website events with Meta for advertising
-                measurement, such as a high song rating, including browser
-                identifiers. No written feedback or raw phone numbers.
-              </span>
-            </label>
+      </section>
+      {showGate && (
+        <dialog
+          className="song-dialog"
+          aria-labelledby="gate-title"
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(e) => {
+            if (busy) e.preventDefault();
+          }}
+          onClose={() => {
+            setPlatform(null);
+            setError("");
+          }}
+        >
+          <div className="destination">
+            <PlatformMark platform={platform} />
             <Button
+              variant="quiet"
+              aria-label="Close"
               disabled={busy}
               onClick={() => {
-                sessionStorage.setItem("musicPrivacyDismissed", "1");
-                void savePrivacy(analyticsChoice, metaChoice);
+                setPlatform(null);
+                setError("");
               }}
             >
-              Save my choices
+              ×
             </Button>
-            <button
-              className="text-button"
-              onClick={() => {
-                sessionStorage.setItem("musicPrivacyDismissed", "1");
-                void savePrivacy(false, false);
+          </div>
+          {gate}
+          {previewError && question && <p role="status">{previewError}</p>}
+          {failure}
+        </dialog>
+      )}
+      {privacy && (
+        <dialog
+          className="song-dialog"
+          aria-labelledby="privacy-title"
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(e) => {
+            if (busy) e.preventDefault();
+          }}
+          onClose={() => setPrivacy(false)}
+        >
+          <h2 id="privacy-title">Privacy choices</h2>
+          <p>
+            Essential cookies remember your progress on this song. Both options
+            below are voluntary.
+          </p>
+          <label className="consent-check">
+            <input
+              type="checkbox"
+              checked={analyticsChoice}
+              onChange={(e) => {
+                setAnalyticsChoice(e.target.checked);
+                if (!e.target.checked) setMetaChoice(false);
               }}
-            >
-              Turn optional tracking off
-            </button>
-            <button className="text-button" onClick={() => setPrivacy(false)}>
-              Close
-            </button>
-            <button
-              className="text-button"
-              onClick={async () => {
-                if (
-                  confirm(
-                    "Delete this browser's song history? For a contact-data deletion request, use the privacy contact.",
-                  )
-                ) {
+            />
+            <span>
+              Allow Zac to measure previews, responses and link clicks on this
+              site.
+            </span>
+          </label>
+          <label className="consent-check">
+            <input
+              type="checkbox"
+              checked={metaChoice}
+              disabled={!analyticsChoice}
+              onChange={(e) => setMetaChoice(e.target.checked)}
+            />
+            <span>
+              Also share selected activity with Meta for ad measurement,
+              including high ratings, signups and browser identifiers. Your
+              email, phone number and comments stay private.
+            </span>
+          </label>
+          <Button
+            disabled={busy}
+            onClick={() => void savePrivacy(analyticsChoice, metaChoice)}
+          >
+            Save my choices
+          </Button>
+          <Button
+            variant="quiet"
+            disabled={busy}
+            onClick={() => void savePrivacy(false, false)}
+          >
+            Turn optional tracking off
+          </Button>
+          <Button
+            variant="quiet"
+            disabled={busy}
+            onClick={() => setPrivacy(false)}
+          >
+            Close
+          </Button>
+          <Button
+            variant="quiet"
+            disabled={busy}
+            onClick={async () => {
+              if (
+                confirm(
+                  "Delete this browser’s song history? For contact subscription deletion, use the privacy contact.",
+                )
+              ) {
+                try {
                   await api("delete");
                   location.reload();
+                } catch (e) {
+                  setError((e as Error).message);
                 }
-              }}
-            >
-              Delete this browser&apos;s song history
-            </button>
-          </section>
-        </div>
+              }
+            }}
+          >
+            Delete this browser’s song history
+          </Button>
+          {failure}
+        </dialog>
       )}
     </main>
   );

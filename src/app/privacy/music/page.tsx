@@ -24,14 +24,22 @@ export default function Privacy() {
         repeat engagement on our website. Written feedback is private and is not
         sent to advertising platforms. Optional Meta measurement is a separate
         choice. If enabled, selected website events (including a high song
-        rating), event IDs, campaign tags, your browser&apos;s user agent, a
+        rating, an interest in hearing more music, or a contact submission), the
+        link prompt, event IDs, campaign tags, your browser&apos;s user agent, a
         hashed browser identifier and permitted Meta browser/click identifiers
         may be shared with Meta through its Pixel and Conversions API. Raw phone
-        numbers and written feedback are excluded. This supports attribution and
-        advertising optimization. No non-purchase monetary values are sent by
-        default.
+        numbers, email addresses and written feedback are excluded. This
+        supports attribution and advertising optimization. No non-purchase
+        monetary values are sent by default.
       </p>
-      <h2 className="mt-6 text-xl font-bold">Phone numbers and consent</h2>
+      <h2 className="mt-6 text-xl font-bold">Contact details and consent</h2>
+      <p>
+        Some links ask for an email address or phone number to continue. We
+        store it encrypted. Entering it to unlock a link does not authorize
+        marketing. Email unlocks are saved with your browser history for this
+        song. The release text option collects permission for future updates and
+        can be skipped.
+      </p>
       <p>
         Numbers are normalized and encrypted at rest in our application records,
         with a keyed lookup hash. Twilio processes the recipient number to

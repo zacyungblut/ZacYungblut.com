@@ -23,6 +23,11 @@ export default function Terms() {
         for a purchase. Reply STOP to opt out; reply HELP for support. Delivery
         depends on your carrier and is not guaranteed.
       </p>
+      <p>
+        A release-only signup lets Zac send up to four new music texts per
+        month. You can skip it and continue. Entering a number or email solely
+        to open a streaming link never signs you up for updates.
+      </p>
       <h2 className="mt-6 text-xl font-bold">Your choices</h2>
       <p>
         You may decline optional tracking and withdraw advertising consent
